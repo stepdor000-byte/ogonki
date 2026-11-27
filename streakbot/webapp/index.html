@@ -5,58 +5,98 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#07070b">
 <title>Огоньки</title>
-<link rel="stylesheet" href="style.css">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="glow glow-a"></div>
-<div class="glow glow-b"></div>
+<div class="glow" aria-hidden="true"></div>
 
-<main>
-  <header class="head">
-    <div>
-      <h1>🔥 Огоньки</h1>
-      <p class="sub" id="today">загрузка…</p>    </div>
-    <div class="avatar" id="avatar">?</div>
-  </header>
+<main class="screens" id="screens">
 
-  <section class="hero card">
-    <div class="hero-top">
-      <div>
-        <p class="label">подряд всего</p>
-        <p class="big"><span id="total">0</span><small id="total-flame">·</small></p>
-      </div>
-      <div class="ring" id="ring"><span id="ring-text">0%</span></div>
-    </div>
-    <div class="habits" id="habits"></div>
-    <p class="hint" id="hint">Отметь, что закрыл сегодня</p>
-  </section>
-
-  <section class="card">
-    <div class="row between">
-      <h2>💬 Мои чаты</h2>
-      <span class="chip" id="chat-count">—</span>
-    </div>
+  <section class="screen" data-screen="board">
+    <header class="screen-head">
+      <h1>Лидерборд</h1>
+      <p class="sub" id="board-date">сегодня</p>
+    </header>
     <div class="tabs" id="tabs"></div>
-  </section>
-
-  <section class="card">
-    <div class="row between">
-      <h2>🏆 Лидерборд</h2>
-      <span class="chip" id="chat-name">—</span>
+    <div class="card">
+      <div class="row between">
+        <h2>🏆 Рейтинг</h2>
+        <span class="chip" id="chat-name">—</span>
+      </div>
+      <ol class="board" id="board"></ol>
     </div>
-    <ol class="board" id="board"></ol>
   </section>
 
-  <section class="card">
-    <h2>👥 Кто в игре</h2>
-    <div class="people" id="people"></div>
+  <section class="screen" data-screen="chats">
+    <header class="screen-head">
+      <h1>Мои чаты</h1>
+      <p class="sub" id="chats-sub">—</p>
+    </header>
+    <div class="chat-list" id="chats"></div>
+    <div class="card">
+      <h2>👥 Кто в игре</h2>
+      <div class="people" id="people"></div>
+    </div>
   </section>
 
-  <p class="foot">🥗 пп · 🤬 маты · серия рвётся за пропущенный день</p>
+  <section class="screen" data-screen="profile">
+    <header class="profile-head">
+      <div class="avatar" id="avatar">
+        <span id="avatar-initials">🔥</span>
+        <img id="avatar-photo" alt="">
+      </div>
+      <h1 id="profile-name">…</h1>
+      <p class="username" id="profile-username">&nbsp;</p>
+      <div class="chips">
+        <span class="chip" id="profile-date">сегодня</span>
+        <span class="chip chip-fire" id="profile-total">0 огней</span>
+      </div>
+    </header>
+
+    <div class="card hero">
+      <div class="ring" id="ring">
+        <div class="ring-in">
+          <b id="total">0</b>
+          <small id="total-flame"></small>
+        </div>
+      </div>
+      <p class="hero-sub" id="hint">Отметь, что закрыл сегодня</p>
+    </div>
+
+    <div class="habits" id="habits"></div>
+
+    <div class="card stats">
+      <div class="stat"><b id="stat-best">0</b><span>лучший стрик</span></div>
+      <div class="stat"><b id="stat-days">0</b><span>дней всего</span></div>
+      <div class="stat"><b id="stat-place">—</b><span>место в чате</span></div>
+    </div>
+
+    <div class="card">
+      <h2>🏅 Достижения</h2>
+      <div class="ach" id="achievements"></div>
+    </div>
+  </section>
+
 </main>
 
-<div class="toast" id="toast"></div>
+<nav class="dock" id="dock">
+  <span class="dock-pill" id="dock-pill" aria-hidden="true"></span>
+  <button class="dock-btn is-active" data-view="board">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+    <span>Лидерборд</span>
+  </button>
+  <button class="dock-btn" data-view="chats">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 3z"/></svg>
+    <span>Чаты</span>
+  </button>
+  <button class="dock-btn" data-view="profile">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>
+    <span>Профиль</span>
+  </button>
+</nav>
+
+<div class="toast" id="toast" role="status"></div>
 <script src="app.js"></script>
 </body>
 </html>

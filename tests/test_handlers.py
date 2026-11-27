@@ -234,7 +234,7 @@ def test_daily_question_sent_once_per_day(env):
     store, bot, app, clock = env
     app.handle(message(7, "/join"))
     app.handle(private(7, "/start"))
-    clock.hour = 8
+    clock.hour = 20
     before = len(bot.sent)
     app.tick()
     app.tick()
@@ -292,3 +292,22 @@ def test_milestone_streak_sends_dice(env):
     store.mark(7, "mat", "2026-11-26", 1, "chat", CHAT["id"])
     app.handle(press(7, "t:mat:7"))
     assert bot.dices and bot.dices[-1]["emoji"] == "🎯"
+
+
+def test_dm_answer_announces_in_chat_and_dices_on_milestone(env):
+    store, bot, app, clock = env
+    app.handle(message(7, "/join"))
+    store.mark(7, "mat", "2026-11-25", 1, "dm")
+    store.mark(7, "mat", "2026-11-26", 1, "dm")
+    clock.hour = 20
+    app.handle(private(7, "/start"))
+    app.tick()
+    question = bot.sent[-1]
+    assert question["chat_id"] == 7
+
+    app.handle(press(7, f"d:mat+:{DAY}", chat={"id": 7, "type": "private"}, start=1))
+
+    chat_texts = [item["text"] for item in bot.sent if item["chat_id"] == CHAT["id"]]
+    assert any("огонёк продлён" in text for text in chat_texts)
+    assert any("🔥 3" in text for text in chat_texts)
+    assert bot.dices and bot.dices[-1]["chat_id"] == 7

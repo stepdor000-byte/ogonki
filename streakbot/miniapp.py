@@ -4,11 +4,13 @@ import json
 import mimetypes
 import os
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import logic
+from . import render
 from .logic import HABITS
 from .storage import LockedCheck
 
@@ -34,13 +36,17 @@ def verify_init_data(raw, token):
 
 
 class MiniApp:
-    def __init__(self, storage, service, token="", dev=False, pinner=None):
+    def __init__(self, storage, service, token="", dev=False, pinner=None, bot=None):
         self.store = storage
         self.service = service
         self.token = token
         self.dev = dev
         self.pinner = pinner
+        self.bot = bot
         self.lock = threading.Lock()
+        self.photo_lock = threading.Lock()
+        self.photos = {}
+        self.photo_ttl = 6 * 3600
 
     # ---------- аутентификация ----------
     def user_from_headers(self, headers, query_user=None):
@@ -54,13 +60,30 @@ class MiniApp:
             return int(query_user)
         return None
 
+    def tg_user_from_headers(self, headers):
+        """Поля профиля из initData: username, имя, фото на стороне Telegram."""
+        data = verify_init_data(headers.get("X-Init-Data", ""), self.token)
+        if not data:
+            return {}
+        try:
+            return json.loads(data.get("user") or "{}")
+        except json.JSONDecodeError:
+            return {}
+
     # ---------- данные ----------
-    def state(self, user_id, chat_id=None):
+    def state(self, user_id, chat_id=None, tg_user=None):
         user = self.store.user(user_id)
         chats = self.store.chats_of(user_id)
+        tg_user = tg_user or {}
         if not chats:
             return {
-                "user": {"id": user_id, "name": user["name"] if user else ""},
+                "user": {
+                    "id": user_id,
+                    "name": user["name"] if user else (tg_user.get("first_name") or ""),
+                    "username": tg_user.get("username", ""),
+                    "photo": bool(self.bot),
+                },
+                "profile": self.profile_payload(None, 0, 0, 0),
                 "date": None,
                 "total": 0,
                 "habits": {},
@@ -71,8 +94,21 @@ class MiniApp:
         active = next((chat for chat in chats if chat["chat_id"] == chat_id), chats[0])
         day = self.service.day_for(active)
         profile = self.service.profile(user_id, day)
+        members = self.service.chat_profiles(active["chat_id"], day)[0]
+        ordered = sorted(members, key=lambda item: -item["total"])
+        place = next(
+            (index for index, item in enumerate(ordered, start=1) if item["user_id"] == user_id), 0
+        )
+        best = max((state["best"] for state in profile["habits"].values()), default=0)
+        days = sum(state["days"] for state in profile["habits"].values())
         return {
-            "user": {"id": user_id, "name": profile["name"]},
+            "user": {
+                "id": user_id,
+                "name": profile["name"],
+                "username": tg_user.get("username", ""),
+                "photo": bool(self.bot),
+            },
+            "profile": self.profile_payload(profile, best, days, place, len(ordered)),
             "date": day,
             "total": profile["total"],
             "habits": self.habit_payload(profile),
@@ -95,7 +131,46 @@ class MiniApp:
             ],
             "active": active["chat_id"],
             "in_game": True,
+            "chats_count": len(chats),
         }
+
+    def profile_payload(self, profile, best, days, place, members=0):
+        habits = profile["habits"] if profile else {}
+        best_habit = ""
+        if habits:
+            best_habit = max(habits, key=lambda key: habits[key]["best"])
+        return {
+            "best": best,
+            "best_habit": best_habit,
+            "days": days,
+            "place": place,
+            "members": members,
+            "achievements": render.achievements(best),
+            "records": {
+                key: {"best": state["best"], "days": state["days"]}
+                for key, state in habits.items()
+            },
+        }
+
+    def photo(self, user_id):
+        """Аватар пользователя с кешем: байты или None."""
+        if not self.bot:
+            return None
+        with self.photo_lock:
+            cached = self.photos.get(user_id)
+            now = time.time()
+            if cached and now - cached[0] < self.photo_ttl:
+                return cached[1]
+        try:
+            body = self.bot.user_photo(user_id)
+        except Exception as error:
+            print(f"фото {user_id}: {error!r}")
+            return None
+        with self.photo_lock:
+            if len(self.photos) > 300:
+                self.photos.clear()
+            self.photos[user_id] = (time.time(), body)
+        return body
 
     def habit_payload(self, profile):
         return {
@@ -181,9 +256,26 @@ def make_handler(miniapp):
                     chat_id = int(chat_id) if chat_id else None
                 except ValueError:
                     chat_id = None
+                tg_user = miniapp.tg_user_from_headers(self.headers)
                 with miniapp.lock:
-                    payload = miniapp.state(user_id, chat_id)
+                    payload = miniapp.state(user_id, chat_id, tg_user)
                 self.send_json(payload)
+                return
+            if parsed.path == "/api/photo":
+                user_id = self.user_id(query)
+                if user_id is None:
+                    self.send_json({"error": "unauthorized"}, 401)
+                    return
+                body = miniapp.photo(user_id)
+                if not body:
+                    self.send_json({"error": "no photo"}, 404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "private, max-age=3600")
+                self.end_headers()
+                self.wfile.write(body)
                 return
             if parsed.path in ("/", "/index.html"):
                 self.send_file(WEB_DIR / "index.html")

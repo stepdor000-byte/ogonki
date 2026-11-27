@@ -443,16 +443,21 @@ class BotApp:
                 callback_id, "Это вчерашний опрос — свежий придёт по расписанию.", show_alert=True
             )
             return
+        changed = []
         try:
             if action in ("all", "none"):
                 for habit in HABITS:
                     self.store.set_status(user_id, habit, day, 1 if action == "all" else 0, "dm")
+                    if action == "all":
+                        changed.append(habit)
             else:
                 habit, sign = action[:-1], action[-1]
                 if habit not in HABITS or sign not in "+-":
                     self.bot.answer_callback_query(callback_id)
                     return
                 self.store.set_status(user_id, habit, day, 1 if sign == "+" else 0, "dm")
+                if sign == "+":
+                    changed.append(habit)
         except LockedCheck:
             self.bot.answer_callback_query(
                 callback_id, "Сегодня был мат в чате — 🤐 закрыт до завтра.", show_alert=True
@@ -470,6 +475,25 @@ class BotApp:
                     print(f"ответ в личке: {error.description}")
         self.bot.answer_callback_query(callback_id, "Записал ✅")
         self.refresh_pins([chat["chat_id"] for chat in self.store.chats_of(user_id)])
+        if changed:
+            self.announce(user_id, changed, day)
+
+    def announce(self, user_id, habits, day):
+        """Сообщение в чаты: кто продлил огонёк, плюс кубик на вехе."""
+        profile = self.service.profile(user_id, day)
+        text = render.announce_text(profile, habits, day)
+        for chat in self.store.chats_of(user_id):
+            try:
+                self.bot.send_message(chat["chat_id"], text)
+            except ApiError as error:
+                print(f"анонс {chat['chat_id']}: {error.description}")
+        for habit in habits:
+            if profile["habits"][habit]["streak"] in render.MILESTONES:
+                try:
+                    self.bot.send_dice(user_id)
+                except ApiError as error:
+                    print(f"кубик {user_id}: {error.description}")
+                break
 
     # ---------- личка ----------
     def send_question(self, user_id, force=False):

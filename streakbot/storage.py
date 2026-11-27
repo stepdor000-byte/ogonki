@@ -98,7 +98,12 @@ class Storage:
                     added.add((table, name))
 
         if ("chats", "ask_hour") in added:
-            self.conn.execute("UPDATE chats SET ask_hour=8 WHERE is_group=1 AND ask_hour IS NULL")
+            self.conn.execute("UPDATE chats SET ask_hour=20 WHERE is_group=1 AND ask_hour IS NULL")
+
+        version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+        if version < 1:
+            self.conn.execute("UPDATE chats SET ask_hour=20 WHERE is_group=1 AND ask_hour=8")
+            self.conn.execute("PRAGMA user_version=1")
 
         if "members" in tables and "chat_id" in self._columns("members"):
             self.conn.executescript(
@@ -151,7 +156,7 @@ class Storage:
                     int(bool(is_group)),
                     20 if is_group else None,
                     timezone or "Europe/Moscow",
-                    8 if is_group else None,
+                    20 if is_group else None,
                 ),
             )
             self.conn.commit()

@@ -42,7 +42,7 @@ def test_legacy_database_is_migrated(tmp_path):
     assert store.is_member(-1002, 7)
     assert store.streak_days(7, "mat") == {"2026-11-27"}
     assert store.chat(-1002)["timezone"] == "Europe/Moscow"
-    assert store.chat(-1002)["ask_hour"] == 8
+    assert store.chat(-1002)["ask_hour"] == 20
 
 
 def test_legacy_members_become_global_users(tmp_path):

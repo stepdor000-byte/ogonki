@@ -14,6 +14,7 @@ class ApiError(Exception):
 class Bot:
     def __init__(self, token, api="https://api.telegram.org", timeout=30):
         self.base = f"{api.rstrip('/')}/bot{token}"
+        self.file_base = f"{api.rstrip('/')}/file/bot{token}"
         self.timeout = timeout
 
     def call(self, method, params=None, timeout=None):
@@ -78,6 +79,19 @@ class Bot:
 
     def send_dice(self, chat_id, emoji="🎯"):
         return self.call("sendDice", {"chat_id": chat_id, "emoji": emoji})
+
+    def user_photo(self, user_id):
+        """Аватар из профиля Telegram: байты картинки или None."""
+        photos = self.call("getUserProfilePhotos", {"user_id": user_id, "limit": 1})
+        if not photos.get("total_count"):
+            return None
+        sizes = photos["photos"][0]
+        info = self.call("getFile", {"file_id": sizes[-1]["file_id"]})
+        path = info.get("file_path")
+        if not path:
+            return None
+        with urllib.request.urlopen(f"{self.file_base}/{path}", timeout=self.timeout) as response:
+            return response.read()
 
     def pin_chat_message(self, chat_id, message_id, notify=False):        return self.call(
             "pinChatMessage",

@@ -12,13 +12,15 @@ def main():
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     store = Storage(os.environ.get("STREAKS_DB", "streaks.db"))
     service = Service(store, timezone=os.environ.get("BOT_TZ", "Europe/Moscow"))
-    app = BotApp(store, Bot(token) if token else None, service=service)
+    bot = Bot(token) if token else None
+    app = BotApp(store, bot, service=service)
     miniapp = MiniApp(
         store,
         service,
         token=token,
         dev=os.environ.get("MINIAPP_DEV") == "1",
         pinner=app.refresh_pins,
+        bot=bot,
     )
     port = int(os.environ.get("PORT", "3000"))
     server = serve(miniapp, port)

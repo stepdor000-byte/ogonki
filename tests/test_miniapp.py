@@ -123,3 +123,31 @@ def test_http_endpoints(app):
             urllib.request.urlopen(urllib.request.Request(host + "/api/state"), timeout=5)
     finally:
         server.shutdown()
+
+
+def test_state_exposes_profile_and_achievements(app):
+    payload = app.state(7)
+    profile = payload["profile"]
+    assert profile["best"] >= 0
+    assert profile["place"] in (1, 2)
+    assert profile["members"] == 2
+    assert set(profile["records"]) == {"mat", "pp"}
+    assert len(profile["achievements"]) == 6
+    assert all("done" in item for item in profile["achievements"])
+    assert payload["user"]["photo"] is False
+
+
+def test_photo_endpoint_without_bot_returns_404(app):
+    server = __import__("http.server", fromlist=["ThreadingHTTPServer"]).ThreadingHTTPServer(
+        ("127.0.0.1", 0), make_handler(app)
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        request = urllib.request.Request(host + "/api/photo", headers={"X-Init-Data": init_data(7)})
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=5)
+        assert error.value.code == 404
+    finally:
+        server.shutdown()

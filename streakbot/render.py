@@ -12,6 +12,14 @@ FIRE = "🔥"
 ANIM = "✨"
 BAR = "▰" * 14
 MILESTONES = (3, 7, 14, 30, 60, 100)
+ACHIEVEMENTS = (
+    (3, "🔥", "3 дня подряд"),
+    (7, "🔥", "неделя"),
+    (14, "💥", "две недели"),
+    (30, "⚡", "месяц"),
+    (60, "💎", "два месяца"),
+    (100, "👑", "сто дней"),
+)
 
 
 def esc(value):
@@ -165,7 +173,8 @@ def dm_question(day, name=""):
         f"🔥 <b>Огоньки · {short_day(day)}</b>\n{BAR}\n"
         f"{hello}как день? Отметь, что закрыл:\n\n"
         f"{HABIT_EMOJI['mat']} маты — держал язык?\n"
-        f"{HABIT_EMOJI['pp']} пп — питался правильно?"
+        f"{HABIT_EMOJI['pp']} пп — питался правильно?\n\n"
+        "<i>Ответь кнопками — огонёк и лидерборд в чате обновятся сразу.</i>"
     )
 
 
@@ -215,7 +224,7 @@ HELP = (
     "/status — мои огоньки\n"
     "/pin — закрепить лидерборд\n"
     "/settime 20 — доска каждый день в 20:00 (off — выключить)\n"
-    "/asktime 8 — опрос в личке в 8:00 (off — выключить)\n"
+    "/asktime 20 — опрос в личке в 20:00 (off — выключить)\n"
     "/matwatch on|off — гасить огонёк за мат в чате\n"
     "/leave — выйти из игры\n\n"
     "<b>В личке</b>\n"
@@ -223,3 +232,24 @@ HELP = (
     "/stop — не присылать опрос\n\n"
     "<i>Стрик общий на человека: ответил в личке — засчиталось везде.</i>"
 )
+
+
+def announce_text(profile, habits, day):
+    """Карточка в чат: кто продлил огонёк и сколько у него сейчас."""
+    parts = []
+    for habit in habits:
+        state = profile["habits"][habit]
+        parts.append(f"{HABIT_EMOJI[habit]} {HABIT_NAME[habit]} — {fire_line(state['streak'])}")
+    return (
+        f"✨🔥 <b>{esc(profile['name'])}</b> — огонёк продлён · {short_day(day)}\n"
+        + " · ".join(parts)
+        + "\n<i>лидерборд обновлён</i>"
+    )
+
+
+def achievements(best):
+    """Вехи вместо подарков из профиля: Bot API подарки не отдаёт."""
+    return [
+        {"days": days, "emoji": emoji, "title": title, "done": best >= days}
+        for days, emoji, title in ACHIEVEMENTS
+    ]
