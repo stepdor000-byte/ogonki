@@ -67,7 +67,22 @@ PORT=3000 python3 -m streakbot.webapp_server   # мини-приложение
 лидерборде и справке появится кнопка «Открыть приложение». Подпись `initData`
 проверяется секретом бота, без неё API отвечает 401.
 
-## Деплой (бот и мини-приложение в одном контейнере)
+## Деплой
+
+### Railway (без Docker)
+
+В репозитории есть `railway.json` — Railway собирает проект своим билдером
+(Railpack), `Dockerfile` для этого не нужен:
+
+1. `New Project` → `Deploy from GitHub repo` → выбрать этот репозиторий.
+2. `Variables`: `TELEGRAM_BOT_TOKEN`, `BOT_TZ=Europe/Moscow`.
+3. `+` → `Volume`, mount path `/data` (там будет `streaks.db`;
+   `docker-entrypoint.sh` сам подставит `STREAKS_DB=/data/streaks.db`).
+4. `Settings` → `Networking` → `Generate Domain`.
+5. `Variables` → `WEBAPP_URL=https://выданный-домен`, затем Redeploy.
+6. BotFather: `/setmenubutton` на тот же адрес.
+
+### Docker (VPS, Fly.io, любой хост)
 
 В репозитории есть `Dockerfile`: внутри работают и бот, и веб-сервер, база лежит
 в томе `/data`.
@@ -83,7 +98,6 @@ docker run -d --name ogonki \
 ```
 
 Дальше домен с HTTPS → в BotFather `/setmenubutton` (Menu Button) на тот же адрес.
-Подойдёт любой хост с Docker и постоянным диском: VPS, Railway, Fly.io, Render.
 Vercel не подойдёт — там нет постоянного диска под SQLite.
 
 ## Тесты
