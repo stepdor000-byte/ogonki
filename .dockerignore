@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.db
+.git/
+.pytest_cache/
+tests/
+README.md
+Dockerfile
+.dockerignore
+docker-entrypoint.sh

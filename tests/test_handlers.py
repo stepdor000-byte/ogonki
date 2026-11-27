@@ -1,0 +1,294 @@
+from datetime import datetime
+
+import pytest
+
+from streakbot.handlers import BotApp
+from streakbot.service import Service
+from streakbot.storage import Storage
+
+CHAT = {"id": -1001, "type": "supergroup", "title": "Друзья"}
+OTHER = {"id": -1002, "type": "supergroup", "title": "Класс"}
+DAY = "2026-11-27"
+
+
+class Clock:
+    def __init__(self, hour=9):
+        self.hour = hour
+
+    def __call__(self, tz):
+        return datetime(2026, 11, 27, self.hour, 0)
+
+
+class FakeBot:
+    def __init__(self):
+        self.sent = []
+        self.edits = []
+        self.answers = []
+        self.pins = []
+        self.dices = []
+
+    def send_dice(self, chat_id, emoji="🎯"):
+        self.dices.append({"chat_id": chat_id, "emoji": emoji})
+        return {"message_id": 900 + len(self.dices)}
+
+    def send_message(self, chat_id, text, keyboard=None):
+        self.sent.append({"chat_id": chat_id, "text": text, "keyboard": keyboard})
+        return {"message_id": 500 + len(self.sent)}
+
+    def edit_message(self, chat_id, message_id, text, keyboard=None):
+        self.edits.append(
+            {"chat_id": chat_id, "message_id": message_id, "text": text, "keyboard": keyboard}
+        )
+        return {}
+
+    def pin_chat_message(self, chat_id, message_id, notify=False):
+        self.pins.append((chat_id, message_id))
+        return True
+
+    def answer_callback_query(self, callback_id, text=None, show_alert=False):
+        self.answers.append({"id": callback_id, "text": text, "alert": show_alert})
+        return {}
+
+
+@pytest.fixture
+def env():
+    store = Storage(":memory:")
+    bot = FakeBot()
+    clock = Clock()
+    service = Service(store, clock=clock)
+    app = BotApp(store, bot, service=service, webapp_url="https://app.example/", clock=clock)
+    return store, bot, app, clock
+
+
+def message(user_id, text, name="Миша", chat=CHAT):
+    return {
+        "update_id": 1,
+        "message": {
+            "message_id": 10,
+            "chat": chat,
+            "from": {"id": user_id, "first_name": name},
+            "text": text,
+        },
+    }
+
+
+def private(user_id, text, name="Миша"):
+    return message(user_id, text, name, {"id": user_id, "type": "private"})
+
+
+def press(user_id, data, chat=CHAT, start=77):
+    return {
+        "update_id": 2,
+        "callback_query": {
+            "id": f"cb-{user_id}-{data}",
+            "from": {"id": user_id, "first_name": "Аня"},
+            "data": data,
+            "message": {"message_id": start, "chat": chat},
+        },
+    }
+
+
+def test_join_announces_and_posts_board(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    assert store.is_member(CHAT["id"], 7)
+    texts = " ".join(item["text"] for item in bot.sent)
+    assert "в игре" in texts
+    board = bot.sent[-1]
+    assert "СТРАЙК ДИСЦИПЛИНЫ" in board["text"]
+    assert board["keyboard"]["inline_keyboard"][0][0]["callback_data"] == "t:mat:7"
+
+
+def test_board_toggle_updates_streak_and_message(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(press(7, "t:mat:7"))
+
+    assert store.streak_days(7, "mat") == {DAY}
+    assert "засчитано" not in bot.answers[-1]["text"]
+    assert "🔥 1" in bot.answers[-1]["text"]
+    assert bot.edits[-1]["message_id"] == 77
+    assert "🔥 1 <i>✅</i>" in bot.edits[-1]["text"]
+
+
+def test_foreign_button_is_rejected(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(message(8, "/join", "Аня"))
+    app.handle(press(8, "t:mat:7"))
+
+    assert store.streak_days(7, "mat") == set()
+    assert bot.answers[-1]["alert"] is True
+    assert "только он" in bot.answers[-1]["text"]
+
+
+def test_stranger_press_asks_to_join(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(press(9, "t:mat:9", start=70))
+    assert bot.answers[-1]["alert"] is True
+    assert "join" in bot.answers[-1]["text"]
+
+
+def test_streak_is_shared_between_chats(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(message(7, "/join", chat=OTHER))
+    app.handle(press(7, "t:mat:7"))
+    app.handle(message(7, "/checkin", chat=OTHER))
+
+    assert "🔥 1 <i>✅</i>" in bot.sent[-1]["text"]
+
+
+def test_pin_command_pins_leaderboard_and_keeps_it_fresh(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(message(7, "/pin"))
+
+    assert any("ЛИДЕРБОРД" in item["text"] for item in bot.sent)
+    pinned_id = store.chat(CHAT["id"])["pin_message_id"]
+    assert bot.pins and bot.pins[-1][1] == pinned_id
+
+    app.handle(press(7, "t:pp:7"))
+    assert bot.edits[-1]["message_id"] == pinned_id
+    assert "🥗" in bot.edits[-1]["text"]
+
+
+def test_mat_watch_burns_fire_and_locks_the_day(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(message(7, "ну бля опять"))
+
+    assert store.is_blocked(7, "mat", DAY)
+    assert "сгорел" in bot.sent[-1]["text"]
+
+    app.handle(press(7, "t:mat:7"))
+    assert bot.answers[-1]["alert"] is True
+    assert store.streak_days(7, "mat") == set()
+
+
+def test_matwatch_off_ignores_swearing(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(message(7, "/matwatch off"))
+    before = len(bot.sent)
+    app.handle(message(7, "блин бля"))
+    assert len(bot.sent) == before
+    assert not store.is_blocked(7, "mat", DAY)
+
+
+def test_private_ask_creates_question_with_buttons(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(private(7, "/ask"))
+
+    question = bot.sent[-1]
+    assert question["chat_id"] == 7
+    actions = [b["callback_data"] for row in question["keyboard"]["inline_keyboard"] for b in row]
+    assert f"d:all:{DAY}" in actions
+
+
+def test_private_answer_marks_both_habits(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(private(7, "/ask"))
+    app.handle(press(7, f"d:all:{DAY}", {"id": 7, "type": "private"}, start=91))
+
+    assert store.streak_days(7, "mat") == {DAY}
+    assert store.streak_days(7, "pp") == {DAY}
+    assert "🔥 1 <i>✅</i>" in bot.edits[-1]["text"]
+
+
+def test_private_partial_answer(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(private(7, "/ask"))
+    app.handle(press(7, f"d:mat+:{DAY}", {"id": 7, "type": "private"}, start=91))
+
+    assert store.streak_days(7, "mat") == {DAY}
+    assert store.streak_days(7, "pp") == set()
+
+
+def test_answer_for_another_day_is_rejected(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(private(7, "/ask"))
+    app.handle(press(7, "d:all:2026-01-01", {"id": 7, "type": "private"}, start=91))
+    assert store.streak_days(7, "mat") == set()
+
+
+def test_daily_board_posted_once(env):
+    store, bot, app, clock = env
+    app.handle(message(7, "/join"))
+    store.update_chat(CHAT["id"], board_day=None)
+    clock.hour = 19
+    app.tick()
+    posted = len(bot.sent)
+    clock.hour = 20
+    app.tick()
+    app.tick()
+    assert len(bot.sent) == posted + 1
+
+
+def test_daily_question_sent_once_per_day(env):
+    store, bot, app, clock = env
+    app.handle(message(7, "/join"))
+    app.handle(private(7, "/start"))
+    clock.hour = 8
+    before = len(bot.sent)
+    app.tick()
+    app.tick()
+    assert len(bot.sent) == before + 1
+    assert bot.sent[-1]["chat_id"] == 7
+
+
+def test_settime_and_asktime(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(message(7, "/settime 21"))
+    app.handle(message(7, "/asktime off"))
+    chat = store.chat(CHAT["id"])
+    assert chat["report_hour"] == 21
+    assert chat["ask_hour"] is None
+
+
+def test_stop_disables_questions(env):
+    store, bot, app, clock = env
+    app.handle(message(7, "/join"))
+    app.handle(private(7, "/start"))
+    app.handle(private(7, "/stop"))
+    assert store.user(7)["dm"] == 0
+
+
+def test_command_aliases_map_to_same_action(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/я"))
+    assert store.is_member(CHAT["id"], 7)
+    app.handle(press(7, "t:mat:7"))
+    app.handle(message(7, "/стрик"))
+    assert "без мата" in bot.sent[-1]["text"]
+
+
+def test_unknown_command_is_ignored(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    before = len(bot.sent)
+    app.handle(message(7, "/нетакой"))
+    assert len(bot.sent) == before
+
+
+def test_group_ask_points_to_private(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(message(7, "/ask"))
+    assert "в личку" in bot.sent[-1]["text"]
+    assert not any(item["chat_id"] == 7 for item in bot.sent)
+
+
+def test_milestone_streak_sends_dice(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    store.mark(7, "mat", "2026-11-25", 1, "chat", CHAT["id"])
+    store.mark(7, "mat", "2026-11-26", 1, "chat", CHAT["id"])
+    app.handle(press(7, "t:mat:7"))
+    assert bot.dices and bot.dices[-1]["emoji"] == "🎯"

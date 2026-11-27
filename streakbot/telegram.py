@@ -1,0 +1,89 @@
+import json
+import urllib.error
+import urllib.request
+
+
+class ApiError(Exception):
+    def __init__(self, method, description, code=None):
+        super().__init__(f"{method}: {description}")
+        self.method = method
+        self.description = description
+        self.code = code
+
+
+class Bot:
+    def __init__(self, token, api="https://api.telegram.org", timeout=30):
+        self.base = f"{api.rstrip('/')}/bot{token}"
+        self.timeout = timeout
+
+    def call(self, method, params=None, timeout=None):
+        request = urllib.request.Request(
+            f"{self.base}/{method}",
+            data=json.dumps(params or {}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
+                payload = json.loads(response.read().decode())
+        except urllib.error.HTTPError as error:
+            try:
+                payload = json.loads(error.read().decode())
+            except Exception:
+                payload = {}
+            raise ApiError(method, payload.get("description", f"HTTP {error.code}"), error.code)
+        if not payload.get("ok"):
+            raise ApiError(
+                method, payload.get("description", "unknown error"), payload.get("error_code")
+            )
+        return payload["result"]
+
+    def get_me(self):
+        return self.call("getMe")
+
+    def get_updates(self, offset=None, timeout=20):
+        params = {"timeout": timeout, "allowed_updates": ["message", "callback_query"]}
+        if offset is not None:
+            params["offset"] = offset
+        return self.call("getUpdates", params, timeout=timeout + 20)
+
+    def send_message(self, chat_id, text, keyboard=None):
+        params = {
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "link_preview_options": {"is_disabled": True},
+        }
+        if keyboard:
+            params["reply_markup"] = keyboard
+        return self.call("sendMessage", params)
+
+    def edit_message(self, chat_id, message_id, text, keyboard=None):
+        params = {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "link_preview_options": {"is_disabled": True},
+        }
+        if keyboard is not None:
+            params["reply_markup"] = keyboard
+        return self.call("editMessageText", params)
+
+    def answer_callback_query(self, callback_id, text=None, show_alert=False):
+        params = {"callback_query_id": callback_id}
+        if text:
+            params["text"] = text
+            params["show_alert"] = show_alert
+        return self.call("answerCallbackQuery", params)
+
+    def send_dice(self, chat_id, emoji="🎯"):
+        return self.call("sendDice", {"chat_id": chat_id, "emoji": emoji})
+
+    def pin_chat_message(self, chat_id, message_id, notify=False):        return self.call(
+            "pinChatMessage",
+            {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "disable_notification": not notify,
+            },
+        )

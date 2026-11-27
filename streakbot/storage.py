@@ -1,0 +1,341 @@
+import sqlite3
+
+HABITS = ("mat", "pp")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS chats (
+    chat_id        INTEGER PRIMARY KEY,
+    title          TEXT    NOT NULL DEFAULT '',
+    is_group       INTEGER NOT NULL DEFAULT 0,
+    report_hour    INTEGER,
+    mat_watch      INTEGER NOT NULL DEFAULT 1,
+    timezone       TEXT    NOT NULL DEFAULT 'Europe/Moscow',
+    pin_message_id INTEGER,
+    board_day      TEXT,
+    ask_hour       INTEGER,
+    dm_enabled     INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS members (
+    user_id  INTEGER PRIMARY KEY,
+    name     TEXT    NOT NULL DEFAULT '',
+    username TEXT    NOT NULL DEFAULT '',
+    dm       INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS chat_members (
+    chat_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS entries (
+    user_id INTEGER NOT NULL,
+    habit   TEXT    NOT NULL,
+    day     TEXT    NOT NULL,
+    status  INTEGER NOT NULL,
+    source  TEXT    NOT NULL DEFAULT 'chat',
+    chat_id INTEGER,
+    PRIMARY KEY (user_id, habit, day)
+);
+CREATE TABLE IF NOT EXISTS boards (
+    chat_id INTEGER NOT NULL,
+    day     TEXT    NOT NULL,
+    PRIMARY KEY (chat_id, day)
+);
+CREATE TABLE IF NOT EXISTS asks (
+    user_id INTEGER NOT NULL,
+    day     TEXT    NOT NULL,
+    PRIMARY KEY (user_id, day)
+);
+"""
+
+# колонки, которых не было в первой версии базы
+LEGACY_COLUMNS = {
+    "chats": {
+        "timezone": "TEXT NOT NULL DEFAULT 'Europe/Moscow'",
+        "pin_message_id": "INTEGER",
+        "board_day": "TEXT",
+        "ask_hour": "INTEGER",
+        "dm_enabled": "INTEGER NOT NULL DEFAULT 1",
+    },
+    "members": {
+        "username": "TEXT NOT NULL DEFAULT ''",
+        "dm": "INTEGER NOT NULL DEFAULT 0",
+    },
+}
+
+
+class LockedCheck(Exception):
+    """День уже закрыт автоматически: менять отметку нельзя."""
+
+
+class Storage:
+    def __init__(self, path="streaks.db"):
+        self.conn = sqlite3.connect(path, timeout=15, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.executescript(SCHEMA)
+        self._migrate()
+        self.conn.commit()
+
+    def close(self):
+        self.conn.close()
+
+    # ---------- миграция первой версии ----------
+    def _columns(self, table):
+        return {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}
+
+    def _migrate(self):
+        tables = {
+            row["name"]
+            for row in self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        added = set()
+        for table, columns in LEGACY_COLUMNS.items():
+            if table not in tables:
+                continue
+            present = self._columns(table)
+            for name, ddl in columns.items():
+                if name not in present:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+                    added.add((table, name))
+
+        if ("chats", "ask_hour") in added:
+            self.conn.execute("UPDATE chats SET ask_hour=8 WHERE is_group=1 AND ask_hour IS NULL")
+
+        if "members" in tables and "chat_id" in self._columns("members"):
+            self.conn.executescript(
+                """
+                CREATE TABLE members_next (
+                    user_id  INTEGER PRIMARY KEY,
+                    name     TEXT    NOT NULL DEFAULT '',
+                    username TEXT    NOT NULL DEFAULT '',
+                    dm       INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT OR IGNORE INTO members_next(user_id, name, username, dm)
+                    SELECT user_id, name, username, dm FROM members;
+                INSERT OR IGNORE INTO chat_members(chat_id, user_id)
+                    SELECT chat_id, user_id FROM members;
+                DROP TABLE members;
+                ALTER TABLE members_next RENAME TO members;
+                """
+            )
+
+        if "checks" in tables and "habit" in self._columns("checks"):
+            self.conn.execute(
+                "INSERT OR IGNORE INTO entries(user_id, habit, day, status, source, chat_id) "
+                "SELECT user_id, habit, day, done, source, chat_id FROM checks"
+            )
+            self.conn.execute("DROP TABLE checks")
+
+        rows = self.conn.execute(
+            "SELECT user_id, day, status, source, chat_id FROM entries WHERE habit='school'"
+        ).fetchall()
+        for row in rows:
+            self.conn.execute(
+                "INSERT INTO entries(user_id, habit, day, status, source, chat_id) "
+                "VALUES(?, 'pp', ?, ?, ?, ?) "
+                "ON CONFLICT(user_id, habit, day) DO UPDATE SET "
+                "status=excluded.status, source=excluded.source",
+                (row["user_id"], row["day"], row["status"], row["source"], row["chat_id"]),
+            )
+        self.conn.execute("DELETE FROM entries WHERE habit='school'")
+
+    # ---------- чаты ----------
+    def ensure_chat(self, chat_id, title="", is_group=False, timezone=None):
+        chat = self.chat(chat_id)
+        if chat is None:
+            self.conn.execute(
+                "INSERT INTO chats(chat_id, title, is_group, report_hour, timezone, ask_hour) "
+                "VALUES(?,?,?,?,?,?)",
+                (
+                    chat_id,
+                    title or "",
+                    int(bool(is_group)),
+                    20 if is_group else None,
+                    timezone or "Europe/Moscow",
+                    8 if is_group else None,
+                ),
+            )
+            self.conn.commit()
+            return self.chat(chat_id)
+        if title and chat["title"] != title:
+            self.conn.execute("UPDATE chats SET title=? WHERE chat_id=?", (title, chat_id))
+            self.conn.commit()
+        return self.chat(chat_id)
+
+    def chat(self, chat_id):
+        return self.conn.execute("SELECT * FROM chats WHERE chat_id=?", (chat_id,)).fetchone()
+
+    def chats(self):
+        return self.conn.execute("SELECT * FROM chats ORDER BY chat_id").fetchall()
+
+    def chats_of(self, user_id):
+        return self.conn.execute(
+            "SELECT c.* FROM chats c JOIN chat_members m ON m.chat_id = c.chat_id "
+            "WHERE m.user_id=? ORDER BY lower(c.title)",
+            (user_id,),
+        ).fetchall()
+
+    def update_chat(self, chat_id, **fields):
+        allowed = {
+            "report_hour",
+            "mat_watch",
+            "timezone",
+            "pin_message_id",
+            "board_day",
+            "ask_hour",
+            "dm_enabled",
+            "title",
+        }
+        pairs = {key: value for key, value in fields.items() if key in allowed}
+        if not pairs:
+            return
+        assignments = ", ".join(f"{key}=?" for key in pairs)
+        self.conn.execute(
+            f"UPDATE chats SET {assignments} WHERE chat_id=?", (*pairs.values(), chat_id)
+        )
+        self.conn.commit()
+
+    # ---------- люди ----------
+    def upsert_user(self, user_id, name="", username=""):
+        self.conn.execute(
+            "INSERT INTO members(user_id, name, username) VALUES(?,?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET "
+            "name=CASE WHEN excluded.name <> '' THEN excluded.name ELSE members.name END, "
+            "username=CASE WHEN excluded.username <> '' THEN excluded.username ELSE members.username END",
+            (user_id, name or "", username or ""),
+        )
+        self.conn.commit()
+
+    def user(self, user_id):
+        return self.conn.execute("SELECT * FROM members WHERE user_id=?", (user_id,)).fetchone()
+
+    def set_dm(self, user_id, on):
+        self.conn.execute("UPDATE members SET dm=? WHERE user_id=?", (int(bool(on)), user_id))
+        self.conn.commit()
+
+    def dm_users(self):
+        return self.conn.execute("SELECT * FROM members WHERE dm=1").fetchall()
+
+    def join(self, chat_id, user_id, name="", username=""):
+        self.upsert_user(user_id, name, username)
+        existed = self.is_member(chat_id, user_id)
+        self.conn.execute(
+            "INSERT OR IGNORE INTO chat_members(chat_id, user_id) VALUES(?,?)", (chat_id, user_id)
+        )
+        self.conn.commit()
+        return not existed
+
+    def leave(self, chat_id, user_id):
+        cursor = self.conn.execute(
+            "DELETE FROM chat_members WHERE chat_id=? AND user_id=?", (chat_id, user_id)
+        )
+        self.conn.commit()
+        return cursor.rowcount > 0
+
+    def is_member(self, chat_id, user_id):
+        return (
+            self.conn.execute(
+                "SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?", (chat_id, user_id)
+            ).fetchone()
+            is not None
+        )
+
+    def members(self, chat_id):
+        return self.conn.execute(
+            "SELECT m.user_id, m.name, m.username, m.dm FROM chat_members cm "
+            "JOIN members m ON m.user_id = cm.user_id "
+            "WHERE cm.chat_id=? ORDER BY lower(m.name)",
+            (chat_id,),
+        ).fetchall()
+
+    def member_ids(self, chat_id):
+        rows = self.conn.execute(
+            "SELECT user_id FROM chat_members WHERE chat_id=?", (chat_id,)
+        ).fetchall()
+        return [row["user_id"] for row in rows]
+
+    # ---------- отметки ----------
+    def entry(self, user_id, habit, day):
+        return self.conn.execute(
+            "SELECT * FROM entries WHERE user_id=? AND habit=? AND day=?", (user_id, habit, day)
+        ).fetchone()
+
+    def streak_days(self, user_id, habit):
+        rows = self.conn.execute(
+            "SELECT day FROM entries WHERE user_id=? AND habit=? AND status=1", (user_id, habit)
+        ).fetchall()
+        return {row["day"] for row in rows}
+
+    def is_blocked(self, user_id, habit, day):
+        row = self.entry(user_id, habit, day)
+        return bool(row is not None and row["source"] == "auto")
+
+    def mark(self, user_id, habit, day, status, source="chat", chat_id=None):
+        row = self.entry(user_id, habit, day)
+        if row is not None and row["source"] == "auto":
+            raise LockedCheck(f"{habit}:{day}")
+        final = 0 if (row is not None and row["status"] == status and source != "auto") else status
+        if final == 0 and source != "auto":
+            self.conn.execute(
+                "DELETE FROM entries WHERE user_id=? AND habit=? AND day=?", (user_id, habit, day)
+            )
+        else:
+            self.conn.execute(
+                "INSERT INTO entries(user_id, habit, day, status, source, chat_id) VALUES(?,?,?,?,?,?) "
+                "ON CONFLICT(user_id, habit, day) DO UPDATE SET "
+                "status=excluded.status, source=excluded.source, chat_id=excluded.chat_id",
+                (user_id, habit, day, final, source, chat_id),
+            )
+        self.conn.commit()
+        return "done" if final else "undone"
+
+    def set_status(self, user_id, habit, day, status, source="dm", chat_id=None):
+        row = self.entry(user_id, habit, day)
+        if row is not None and row["source"] == "auto":
+            raise LockedCheck(f"{habit}:{day}")
+        if status:
+            self.conn.execute(
+                "INSERT INTO entries(user_id, habit, day, status, source, chat_id) VALUES(?,?,?,1,?,?) "
+                "ON CONFLICT(user_id, habit, day) DO UPDATE SET status=1, source=excluded.source",
+                (user_id, habit, day, source, chat_id),
+            )
+        else:
+            self.conn.execute(
+                "DELETE FROM entries WHERE user_id=? AND habit=? AND day=? AND source <> 'auto'",
+                (user_id, habit, day),
+            )
+        self.conn.commit()
+
+    def block(self, user_id, habit, day, chat_id=None):
+        self.conn.execute(
+            "INSERT INTO entries(user_id, habit, day, status, source, chat_id) VALUES(?,?,?,0,'auto',?) "
+            "ON CONFLICT(user_id, habit, day) DO UPDATE SET status=0, source='auto'",
+            (user_id, habit, day, chat_id),
+        )
+        self.conn.commit()
+
+    def last_answer(self, user_id):
+        row = self.conn.execute(
+            "SELECT max(day) AS day FROM entries WHERE user_id=? AND source <> 'auto'", (user_id,)
+        ).fetchone()
+        return row["day"] if row else None
+
+    # ---------- служебное ----------
+    def mark_board(self, chat_id, day):
+        self.conn.execute("INSERT OR IGNORE INTO boards(chat_id, day) VALUES(?,?)", (chat_id, day))
+        self.conn.execute("UPDATE chats SET board_day=? WHERE chat_id=?", (day, chat_id))
+        self.conn.commit()
+
+    def board_posted(self, chat_id, day):
+        return self.chat(chat_id)["board_day"] == day
+
+    def mark_asked(self, user_id, day):
+        self.conn.execute("INSERT OR IGNORE INTO asks(user_id, day) VALUES(?,?)", (user_id, day))
+        self.conn.commit()
+
+    def was_asked(self, user_id, day):
+        return (
+            self.conn.execute(
+                "SELECT 1 FROM asks WHERE user_id=? AND day=?", (user_id, day)
+            ).fetchone()
+            is not None
+        )
