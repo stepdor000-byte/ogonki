@@ -116,8 +116,30 @@ def test_dm_keyboard_actions():
     keyboard = render.dm_keyboard("2026-11-27")["inline_keyboard"]
     actions = [button["callback_data"] for row in keyboard for button in row]
     assert "d:all:2026-11-27" in actions
+    assert "d:none:2026-11-27" in actions
+    assert "d:mat+:2026-11-27" in actions
     assert "d:pp+:2026-11-27" in actions
-    assert "d:pp-:2026-11-27" in actions
+
+
+def test_dm_keyboard_one_full_width_button_per_row_with_state():
+    states = {
+        "mat": {"status": 1, "blocked": False},
+        "pp": {"status": 0, "blocked": True},
+    }
+    rows = render.dm_keyboard("2026-11-27", "https://app.example/", states=states)["inline_keyboard"]
+
+    assert all(len(row) == 1 for row in rows)
+    assert len(rows) == 5
+    assert rows[0][0]["callback_data"] == "d:all:2026-11-27"
+    assert rows[0][0]["style"] == "success"
+    assert rows[1][0]["text"] == "🤐 Без мата — ✅"
+    assert rows[1][0]["callback_data"] == "d:mat-:2026-11-27"
+    assert rows[1][0]["style"] == "success"
+    assert rows[2][0]["text"] == "🥦 Правильное питание — 🚫 мат в чате"
+    assert rows[2][0]["callback_data"] == "d:pp-:2026-11-27"
+    assert rows[2][0]["style"] == "danger"
+    assert rows[3][0]["style"] == "danger"
+    assert rows[4][0]["web_app"]["url"] == "https://app.example/"
 
 
 def test_dm_answer_text_marks_days():

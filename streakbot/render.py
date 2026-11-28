@@ -126,35 +126,46 @@ def dm_question(day, name=""):
     hello = f"{esc(name)}, " if name else ""
     return (
         f"🔥 <b>{BRAND} · {short_day(day)}</b>\n\n"
-        f"{hello}отметь, что выполнено сегодня:\n"
-        f"🤬 маты — без мата\n"
-        f"🥗 пп — правильное питание"
+        f"{hello}отметь, что выполнено сегодня.\n"
+        "🤐 <b>без мата</b> · 🥦 <b>правильное питание</b>\n\n"
+        "<blockquote>Ответ засчитается во всех чатах сразу</blockquote>"
     )
 
 
-def dm_keyboard(day, webapp_url=None):
+def dm_keyboard(day, webapp_url=None, states=None):
+    states = states or {}
+
+    def habit_row(habit, title):
+        state = states.get(habit) or {}
+        if state.get("blocked"):
+            return {
+                "text": f"{HABIT_EMOJI[habit]} {title} — 🚫 мат в чате",
+                "callback_data": f"d:{habit}-:{day}",
+                "style": "danger",
+            }
+        marked = bool(state.get("status"))
+        return {
+            "text": f"{HABIT_EMOJI[habit]} {title} — {'✅' if marked else '⬜'}",
+            "callback_data": f"d:{habit}{'-' if marked else '+'}:{day}",
+            "style": "success" if marked else "primary",
+        }
+
     rows = [
         [
             {
-                "text": "✅ Всё выполнено",
+                "text": "🔥 Всё закрыли",
                 "callback_data": f"d:all:{day}",
                 "style": "success",
             }
         ],
+        [habit_row("mat", "Без мата")],
+        [habit_row("pp", "Правильное питание")],
         [
             {
-                "text": "❌ Ничего не выполнено",
+                "text": "💤 Сегодня мимо",
                 "callback_data": f"d:none:{day}",
                 "style": "danger",
             }
-        ],
-        [
-            {"text": "🤐 Матов не было", "callback_data": f"d:mat+:{day}", "style": "success"},
-            {"text": "🤐 Был мат", "callback_data": f"d:mat-:{day}", "style": "danger"},
-        ],
-        [
-            {"text": "🥦 ПП — да", "callback_data": f"d:pp+:{day}", "style": "success"},
-            {"text": "🥦 ПП — нет", "callback_data": f"d:pp-:{day}", "style": "danger"},
         ],
     ]
     if webapp_url:

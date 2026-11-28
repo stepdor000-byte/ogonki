@@ -302,6 +302,10 @@ class BotApp:
         )
 
     # ---------- доска ----------
+    def dm_keyboard_for(self, user_id, day):
+        profile = self.service.profile(user_id, day)
+        return render.dm_keyboard(day, self.app_url(user_id), states=profile["habits"])
+
     def app_url(self, chat_id=None):
         if not self.webapp_url:
             return None
@@ -417,7 +421,9 @@ class BotApp:
         message_id = message.get("message_id")
         if message_id:
             try:
-                self.bot.edit_message(chat_id, message_id, text, keyboard=render.dm_keyboard(day))
+                self.bot.edit_message(
+                    chat_id, message_id, text, keyboard=self.dm_keyboard_for(user_id, day)
+                )
             except ApiError as error:
                 if "message is not modified" not in (error.description or ""):
                     print(f"ответ в личке: {error.description}")
@@ -468,7 +474,7 @@ class BotApp:
             return
         if self.store.last_answer(user_id) == day and not force:
             return
-        keyboard = render.dm_keyboard(day, self.app_url(user_id))
+        keyboard = self.dm_keyboard_for(user_id, day)
         self.bot.send_message(
             user_id,
             render.dm_question(day, user["name"]),
@@ -536,7 +542,7 @@ class BotApp:
                 self.bot.send_message(
                     user_id,
                     render.remind_text(stage, day, member["name"]),
-                    keyboard=render.dm_keyboard(day, self.app_url(user_id)),
+                    keyboard=self.dm_keyboard_for(user_id, day),
                 )
                 self.store.mark_reminded(user_id, day, stage)
             except ApiError as error:
@@ -565,7 +571,7 @@ class BotApp:
                 self.bot.send_message(
                     user_id,
                     render.streak_lost_text(member["name"], best, today),
-                    keyboard=render.dm_keyboard(today, self.app_url(user_id)),
+                    keyboard=self.dm_keyboard_for(user_id, today),
                 )
                 self.store.mark_loss(user_id, today)
             except ApiError as error:
