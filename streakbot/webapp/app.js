@@ -93,8 +93,10 @@ async function loadPhoto() {
     const headers = {};
     if (tg && tg.initData) headers["X-Init-Data"] = tg.initData;
     const response = await fetch(authUrl("/api/photo"), { headers });
-    if (response.status === 204 || !response.ok) return;
-    setPhoto(URL.createObjectURL(await response.blob()));
+    if (!response.ok) return;
+    const blob = await response.blob();
+    if (!blob.size) return;
+    setPhoto(URL.createObjectURL(blob));
   } catch (error) {
     /* без фото тоже красиво */
   }
@@ -318,7 +320,10 @@ function hideSplash() {
   const splash = el("splash");
   if (!splash || splash.classList.contains("is-hidden")) return;
   const wait = Math.max(0, 750 - (Date.now() - bootAt));
-  setTimeout(() => splash.classList.add("is-hidden"), wait);
+  setTimeout(() => {
+    splash.classList.add("is-hidden");
+    setTimeout(() => { splash.hidden = true; }, 420);
+  }, wait);
 }
 
 /* ---------- обучение ---------- */
@@ -341,6 +346,7 @@ const TOUR_STEPS = [
 ];
 
 let tourStep = 0;
+let tourClosed = false;
 
 function maybeStartTour() {
   let seen = null;
@@ -351,6 +357,7 @@ function maybeStartTour() {
   }
   if (seen) return;
   setTimeout(() => {
+    if (tourClosed) return;
     tourStep = 0;
     el("tour").hidden = false;
     showTourStep();
@@ -379,6 +386,7 @@ function showTourStep() {
 }
 
 function finishTour() {
+  tourClosed = true;
   el("tour").hidden = true;
   try {
     localStorage.setItem(TOUR_KEY, "1");
