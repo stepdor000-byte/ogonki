@@ -240,10 +240,9 @@ function renderProfile(data) {
   el("profile-username").textContent = user.username ? `@${user.username}` : "без юзернейма";
   el("avatar-initials").textContent = initials(user.name);
   el("profile-date").textContent = data.date ? `сегодня ${shortDay(data.date)}` : "привет";
-  el("profile-total").textContent = `${data.total || 0} ${plural(data.total || 0, "огонь", "огня", "огней")} ${flame(data.total || 0)}`.trim();
+  el("profile-total").textContent = `${data.total || 0} ${plural(data.total || 0, "огонь", "огня", "огней")}`.trim();
 
   countUp(el("total"), data.total || 0);
-  el("total-flame").textContent = flame(data.total || 0);
   el("ring").style.setProperty("--p", progress(data.total || 0));
 
   const chat = activeChat(data);
