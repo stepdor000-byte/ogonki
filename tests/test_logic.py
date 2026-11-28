@@ -81,6 +81,23 @@ def test_chat_has_no_marking_board():
     assert not hasattr(render, "board_keyboard")
 
 
+def test_leaderboard_shows_medals_and_both_habits():
+    profiles = [profile("вера", 4, 0, user_id=7), profile("Аня", 1, 1, user_id=8)]
+    text = render.leaderboard_text(profiles, "2026-11-27", "Друзья")
+    assert "ЛИДЕРБОРД" in text and "27.11" in text
+    assert "<i>Друзья</i>" in text
+    assert "🥇 <b>вера</b> — 🔥 4 всего" in text
+    assert "🤐 🔥 4 · 🥦 ⬜" in text
+    assert "🥈 <b>Аня</b> — 🔥 2 всего" in text
+    assert "🤐 🔥 1 · 🥦 🔥 1" in text
+    assert "каждая кнопка" not in text
+
+
+def test_leaderboard_for_empty_chat_asks_to_join():
+    text = render.leaderboard_text([], "2026-11-27")
+    assert "/join" in text
+
+
 def test_leaderboard_shows_totals_and_records():
     profiles = [profile("Аня", 1, 1, 1), profile("вера", 5, 5, 2)]
     text = render.leaderboard_text(profiles, "2026-11-27", "Друзья", "20:00", 8)

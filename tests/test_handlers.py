@@ -144,6 +144,37 @@ def test_streak_is_shared_between_chats(env):
     assert "🔥 1" in bot.sent[-1]["text"]
 
 
+def test_dm_mark_shows_card_in_chat_and_toggles(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    before = len(bot.sent)
+    app.handle(dm_press(7, f"d:mat+:{DAY}"))
+
+    assert store.streak_days(7, "mat") == {DAY}
+    assert "🔥 1" in bot.edits[-1]["text"]
+    card = bot.sent[-1]
+    assert len(bot.sent) == before + 1
+    assert card["chat_id"] == CHAT["id"]
+    assert "стрик отмечен" in card["text"]
+    assert "<b>Миша</b>" in card["text"]
+    assert "🤐 🔥 1" in card["text"]
+
+    app.handle(dm_press(7, f"d:mat-:{DAY}"))
+    assert store.streak_days(7, "mat") == set()
+    assert "🤐 маты — ⬜" in bot.edits[-1]["text"]
+
+
+def test_dm_answer_goes_only_to_private_chat(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join"))
+    app.handle(private(7, "/ask"))
+    app.handle(press(7, f"d:all:{DAY}", {"id": 7, "type": "private"}, start=91))
+
+    assert bot.sent[-1]["chat_id"] == CHAT["id"]
+    assert "стрик отмечен" in bot.sent[-1]["text"]
+    assert all("callback_data\": \"t:" not in str(item.get("keyboard")) for item in bot.sent)
+
+
 def test_pin_command_pins_leaderboard_and_keeps_it_fresh(env):
     store, bot, app, _ = env
     app.handle(message(7, "/join"))
