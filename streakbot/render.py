@@ -101,7 +101,7 @@ def board_text(profiles, day, chat_title=""):
         for place, profile in enumerate(ranked(profiles, habit), 1):
             lines.append("  " + person_line(profile, habit, place))
     lines.append(BAR)
-    lines.append("✨ <i>Жми свою кнопку — пропустил день, огонёк сгорел</i>")
+    lines.append("<i>Нажми свою кнопку — пропустил день, огонёк сгорел</i>")
     return "\n".join(lines)
 
 
@@ -181,11 +181,10 @@ def status_text(profile, day):
 def dm_question(day, name=""):
     hello = f"{esc(name)}, " if name else ""
     return (
-        f"🔥 <b>ОГОНЬКИ</b> · {short_day(day)}\n"
-        f"<blockquote>{hello}вечерняя отметка. Как прошёл день?</blockquote>\n"
-        f"🤬 <b>Маты</b> — держал язык за зубами?\n"
-        f"🥗 <b>ПП</b> — питался правильно?\n\n"
-        f"<i>Одна кнопка — и огонёк в чате продлён ✨</i>"
+        f"🔥 <b>Огоньки · {short_day(day)}</b>\n\n"
+        f"{hello}отметь, что выполнено сегодня:\n"
+        f"🤬 маты — без мата\n"
+        f"🥗 пп — правильное питание"
     )
 
 
@@ -194,33 +193,33 @@ def dm_keyboard(day):
         "inline_keyboard": [
             [
                 {
-                    "text": "🔥 Всё закрыл — огоньки горят",
+                    "text": "✅ Всё выполнено",
                     "callback_data": f"d:all:{day}",
                     "style": "success",
                 }
             ],
             [
                 {
-                    "text": "💤 Сегодня мимо",
+                    "text": "❌ Ничего не выполнено",
                     "callback_data": f"d:none:{day}",
                     "style": "danger",
                 }
             ],
             [
-                {"text": "🤬 Маты — держал", "callback_data": f"d:mat+:{day}", "style": "success"},
-                {"text": "🤬 Сорвался", "callback_data": f"d:mat-:{day}", "style": "danger"},
+                {"text": "🤬 Матов не было", "callback_data": f"d:mat+:{day}", "style": "success"},
+                {"text": "🤬 Был мат", "callback_data": f"d:mat-:{day}", "style": "danger"},
             ],
             [
-                {"text": "🥗 ПП — держал", "callback_data": f"d:pp+:{day}", "style": "success"},
-                {"text": "🥗 Сорвался", "callback_data": f"d:pp-:{day}", "style": "danger"},
+                {"text": "🥗 ПП — да", "callback_data": f"d:pp+:{day}", "style": "success"},
+                {"text": "🥗 ПП — нет", "callback_data": f"d:pp-:{day}", "style": "danger"},
             ],
         ]
     }
 
 
 def dm_answer_text(profile, day, note=""):
-    lines = [f"🔥 <b>ОГОНЬКИ</b> · {short_day(day)}"]
-    lines.append("<blockquote>Ответ записан — лидерборд обновлён 📌</blockquote>")
+    lines = [f"🔥 <b>Огоньки · {short_day(day)}</b>", ""]
+    lines.append("Ответ записан, лидерборд обновлён.")
     for habit in HABITS:
         state = profile["habits"][habit]
         if state["blocked"]:
@@ -232,7 +231,7 @@ def dm_answer_text(profile, day, note=""):
             )
     if note:
         lines += ["", f"<i>{note}</i>"]
-    lines += ["", "<i>Поменять ответ — жми кнопку ещё раз ✨</i>"]
+    lines += ["", "<i>Поменять ответ — нажми кнопку ещё раз</i>"]
     return "\n".join(lines)
 
 
@@ -263,9 +262,9 @@ def announce_text(profile, habits, day):
         state = profile["habits"][habit]
         parts.append(f"{HABIT_EMOJI[habit]} {fire_line(state['streak'])}")
     return (
-        f"✨🔥 <b>{esc(profile['name'])}</b> — огонёк продлён · {short_day(day)}\n"
-        + f"<blockquote>" + " · ".join(parts) + "</blockquote>"
-        + "<i>лидерборд в закрепе обновлён 📌</i>"
+        f"🔥 <b>{esc(profile['name'])}</b> — огонёк продлён · {short_day(day)}\n"
+        + " · ".join(parts)
+        + "\n<i>лидерборд обновлён</i>"
     )
 
 
