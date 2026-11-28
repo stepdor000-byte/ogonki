@@ -1,5 +1,5 @@
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from . import logic, render
 from .logic import HABITS
@@ -544,10 +544,11 @@ class BotApp:
             return
         if self.store.last_answer(user_id) == day and not force:
             return
+        keyboard = render.dm_keyboard(day, self.app_url(user_id))
         self.bot.send_message(
             user_id,
             render.dm_question(day, user["name"]),
-            keyboard=render.dm_keyboard(day),
+            keyboard=keyboard,
         )
         self.store.mark_asked(user_id, day)
 
@@ -580,6 +581,71 @@ class BotApp:
                 continue
             self.tick_board(chat)
             self.tick_ask(chat)
+            self.tick_reminders(chat)
+            self.tick_losses(chat)
+
+    def tick_reminders(self, chat):
+        hour = chat["ask_hour"]
+        if hour is None or not chat["dm_enabled"]:
+            return
+        local = self.clock(chat["timezone"])
+        minutes = local.hour * 60 + local.minute
+        base = int(hour) * 60
+        stages = (
+            ("first", base + 45),
+            ("second", base + 120),
+            ("last", base + 210),
+        )
+        stage = next((name for name, at in stages if minutes == at % 1440), None)
+        if stage is None:
+            return
+        day = logic.day_str(local.date())
+        for member in self.store.members(chat["chat_id"]):
+            if not member["dm"]:
+                continue
+            user_id = member["user_id"]
+            if self.store.last_answer(user_id) == day:
+                continue
+            if self.store.was_reminded(user_id, day, stage):
+                continue
+            try:
+                self.bot.send_message(
+                    user_id,
+                    render.remind_text(stage, day, member["name"]),
+                    keyboard=render.dm_keyboard(day, self.app_url(user_id)),
+                )
+                self.store.mark_reminded(user_id, day, stage)
+            except ApiError as error:
+                print(f"напоминание {user_id}: {error.description}")
+
+    def tick_losses(self, chat):
+        hour = chat["report_hour"]
+        if hour is None:
+            return
+        local = self.clock(chat["timezone"])
+        if local.hour != int(hour):
+            return
+        today = logic.day_str(local.date())
+        yesterday = logic.day_str(local.date() - timedelta(days=1))
+        for member in self.store.members(chat["chat_id"]):
+            user_id = member["user_id"]
+            if self.store.was_loss(user_id, today):
+                continue
+            if self.store.marked_any(user_id, yesterday):
+                continue
+            profile = self.service.profile(user_id, today, member["name"])
+            best = max(profile["habits"][habit]["best"] for habit in HABITS)
+            if best < 1:
+                continue
+            try:
+                self.bot.send_message(
+                    user_id,
+                    render.streak_lost_text(member["name"], best, today),
+                    keyboard=render.dm_keyboard(today, self.app_url(user_id)),
+                )
+                self.store.mark_loss(user_id, today)
+            except ApiError as error:
+                print(f"потеря стрика {user_id}: {error.description}")
 
     def tick_board(self, chat):
         hour = chat["report_hour"]

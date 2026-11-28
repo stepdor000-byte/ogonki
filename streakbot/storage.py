@@ -45,6 +45,17 @@ CREATE TABLE IF NOT EXISTS asks (
     day     TEXT    NOT NULL,
     PRIMARY KEY (user_id, day)
 );
+CREATE TABLE IF NOT EXISTS reminders (
+    user_id INTEGER NOT NULL,
+    day     TEXT    NOT NULL,
+    stage   TEXT    NOT NULL,
+    PRIMARY KEY (user_id, day, stage)
+);
+CREATE TABLE IF NOT EXISTS losses (
+    user_id INTEGER NOT NULL,
+    day     TEXT    NOT NULL,
+    PRIMARY KEY (user_id, day)
+);
 """
 
 # колонки, которых не было в первой версии базы
@@ -270,6 +281,14 @@ class Storage:
         ).fetchall()
         return {row["day"] for row in rows}
 
+    def marked_any(self, user_id, day):
+        return (
+            self.conn.execute(
+                "SELECT 1 FROM entries WHERE user_id=? AND day=? LIMIT 1", (user_id, day)
+            ).fetchone()
+            is not None
+        )
+
     def is_blocked(self, user_id, habit, day):
         row = self.entry(user_id, habit, day)
         return bool(row is not None and row["source"] == "auto")
@@ -335,6 +354,34 @@ class Storage:
 
     def mark_asked(self, user_id, day):
         self.conn.execute("INSERT OR IGNORE INTO asks(user_id, day) VALUES(?,?)", (user_id, day))
+        self.conn.commit()
+
+    def was_reminded(self, user_id, day, stage):
+        return (
+            self.conn.execute(
+                "SELECT 1 FROM reminders WHERE user_id=? AND day=? AND stage=?",
+                (user_id, day, stage),
+            ).fetchone()
+            is not None
+        )
+
+    def mark_reminded(self, user_id, day, stage):
+        self.conn.execute(
+            "INSERT OR IGNORE INTO reminders(user_id, day, stage) VALUES(?,?,?)",
+            (user_id, day, stage),
+        )
+        self.conn.commit()
+
+    def was_loss(self, user_id, day):
+        return (
+            self.conn.execute(
+                "SELECT 1 FROM losses WHERE user_id=? AND day=?", (user_id, day)
+            ).fetchone()
+            is not None
+        )
+
+    def mark_loss(self, user_id, day):
+        self.conn.execute("INSERT OR IGNORE INTO losses(user_id, day) VALUES(?,?)", (user_id, day))
         self.conn.commit()
 
     def was_asked(self, user_id, day):

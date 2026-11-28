@@ -12,11 +12,12 @@ DAY = "2026-11-27"
 
 
 class Clock:
-    def __init__(self, hour=9):
+    def __init__(self, hour=9, minute=0):
         self.hour = hour
+        self.minute = minute
 
     def __call__(self, tz):
-        return datetime(2026, 11, 27, self.hour, 0)
+        return datetime(2026, 11, 27, self.hour, self.minute)
 
 
 class FakeBot:
@@ -192,8 +193,14 @@ def test_private_ask_creates_question_with_buttons(env):
 
     question = bot.sent[-1]
     assert question["chat_id"] == 7
-    actions = [b["callback_data"] for row in question["keyboard"]["inline_keyboard"] for b in row]
+    actions = [
+        b["callback_data"]
+        for row in question["keyboard"]["inline_keyboard"]
+        for b in row
+        if "callback_data" in b
+    ]
     assert f"d:all:{DAY}" in actions
+    assert any("web_app" in b for row in question["keyboard"]["inline_keyboard"] for b in row)
 
 
 def test_private_answer_marks_both_habits(env):
@@ -319,3 +326,60 @@ def test_dm_answer_announces_in_chat_and_dices_on_milestone(env):
     assert any("огонёк продлён" in text for text in chat_texts)
     assert any("🔥 3" in text for text in chat_texts)
     assert bot.dices and bot.dices[-1]["chat_id"] == 7
+
+def test_reminder_at_2045_sent_once(env):
+    store, bot, app, clock = env
+    app.handle(message(7, "/join"))
+    app.handle(private(7, "/start"))
+    app.handle(message(7, "/asktime 20"))
+    chat = store.chats()[0]
+    clock.hour = 20
+    clock.minute = 45
+    app.tick_reminders(chat)
+    reminders = [item for item in bot.sent if item["chat_id"] == 7 and "не отметилась" in item["text"]]
+    assert len(reminders) == 1
+    app.tick_reminders(chat)
+    assert len([item for item in bot.sent if item["chat_id"] == 7 and "не отметилась" in item["text"]]) == 1
+
+
+def test_reminder_skips_who_answered(env):
+    store, bot, app, clock = env
+    app.handle(message(7, "/join"))
+    app.handle(private(7, "/start"))
+    app.handle(message(7, "/asktime 20"))
+    chat = store.chats()[0]
+    store.mark(7, "mat", DAY, 1, "dm")
+    clock.hour = 22
+    clock.minute = 0
+    app.tick_reminders(chat)
+    assert not any(item["chat_id"] == 7 and "два часа" in item["text"] for item in bot.sent)
+
+
+def test_reminder_stages_have_different_texts(env):
+    store, bot, app, clock = env
+    app.handle(message(7, "/join"))
+    app.handle(private(7, "/start"))
+    app.handle(message(7, "/asktime 20"))
+    chat = store.chats()[0]
+    texts = []
+    for hour, minute in ((20, 45), (22, 0), (23, 30)):
+        clock.hour, clock.minute = hour, minute
+        app.tick_reminders(chat)
+        texts.append(bot.sent[-1]["text"])
+    assert len(set(texts)) == 3
+
+
+def test_streak_lost_message_once(env):
+    store, bot, app, clock = env
+    app.handle(message(7, "/join"))
+    store.mark(7, "mat", "2026-11-24", 1, "chat", CHAT["id"])
+    store.mark(7, "mat", "2026-11-25", 1, "chat", CHAT["id"])
+    app.handle(private(7, "/start"))
+    app.handle(message(7, "/settime 20"))
+    chat = store.chats()[0]
+    clock.hour = 20
+    app.tick_losses(chat)
+    lost = [item for item in bot.sent if item["chat_id"] == 7 and "огонёк сгорел" in item["text"]]
+    assert len(lost) == 1
+    app.tick_losses(chat)
+    assert len([item for item in bot.sent if item["chat_id"] == 7 and "огонёк сгорел" in item["text"]]) == 1

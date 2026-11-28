@@ -196,33 +196,42 @@ def dm_question(day, name=""):
     )
 
 
-def dm_keyboard(day):
-    return {
-        "inline_keyboard": [
+def dm_keyboard(day, webapp_url=None):
+    rows = [
+        [
+            {
+                "text": "✅ Всё выполнено",
+                "callback_data": f"d:all:{day}",
+                "style": "success",
+            }
+        ],
+        [
+            {
+                "text": "❌ Ничего не выполнено",
+                "callback_data": f"d:none:{day}",
+                "style": "danger",
+            }
+        ],
+        [
+            {"text": "🤐 Матов не было", "callback_data": f"d:mat+:{day}", "style": "success"},
+            {"text": "🤐 Был мат", "callback_data": f"d:mat-:{day}", "style": "danger"},
+        ],
+        [
+            {"text": "🥦 ПП — да", "callback_data": f"d:pp+:{day}", "style": "success"},
+            {"text": "🥦 ПП — нет", "callback_data": f"d:pp-:{day}", "style": "danger"},
+        ],
+    ]
+    if webapp_url:
+        rows.append(
             [
                 {
-                    "text": "✅ Всё выполнено",
-                    "callback_data": f"d:all:{day}",
-                    "style": "success",
+                    "text": "📊 Открыть приложение",
+                    "web_app": {"url": webapp_url},
+                    "style": "primary",
                 }
-            ],
-            [
-                {
-                    "text": "❌ Ничего не выполнено",
-                    "callback_data": f"d:none:{day}",
-                    "style": "danger",
-                }
-            ],
-            [
-                {"text": "🤬 Матов не было", "callback_data": f"d:mat+:{day}", "style": "success"},
-                {"text": "🤬 Был мат", "callback_data": f"d:mat-:{day}", "style": "danger"},
-            ],
-            [
-                {"text": "🥗 ПП — да", "callback_data": f"d:pp+:{day}", "style": "success"},
-                {"text": "🥗 ПП — нет", "callback_data": f"d:pp-:{day}", "style": "danger"},
-            ],
-        ]
-    }
+            ]
+        )
+    return {"inline_keyboard": rows}
 
 
 def dm_answer_text(profile, day, note=""):
@@ -243,10 +252,39 @@ def dm_answer_text(profile, day, note=""):
     return "\n".join(lines)
 
 
+def remind_text(stage, day, name=""):
+    hello = f"{esc(name)}, " if name else ""
+    if stage == "first":
+        return (
+            f"⏰ <b>{BRAND} · {short_day(day)}</b>\n\n"
+            f"{hello}ты ещё не отметилась сегодня. Огонёк ждёт 🔥\n"
+            "Отметь, что выполнено — займёт пару секунд."
+        )
+    if stage == "second":
+        return (
+            f"🌙 <b>Вечер · {short_day(day)}</b>\n\n"
+            f"{hello}до полуночи два часа, а ответа нет. Огонёк пока не продлён.\n"
+            "Одна кнопка — и он снова горит."
+        )
+    return (
+        f"🌚 <b>Последний шанс · {short_day(day)}</b>\n\n"
+        f"{hello}осталось 30 минут. Не ответишь — день сгорит.\n"
+        "Успей отметить."
+    )
+
+
+def streak_lost_text(name, best_streak, day):
+    return (
+        f"💀 <b>{esc(name)}</b>, вчерашний день пропущен — огонёк сгорел.\n"
+        f"Лучший стрик был {fire_line(best_streak)}.\n\n"
+        f"<i>Сегодня {short_day(day)} — можно начать заново 🔥</i>"
+    )
+
+
 HELP = (
     f"🔥 <b>{BRAND}</b>\n"
     f"{BAR}\n"
-    "Дисциплина для своих: 🤐 без мата и 🥦 правильное питание.\n\n"
+    "Дисциплина: 🤐 без мата и 🥦 правильное питание.\n\n"
     "Как играть:\n"
     "1. Добавь меня в чат с подругами.\n"
     "2. Каждая пишет /join — появляются свои кнопки.\n"
@@ -254,7 +292,7 @@ HELP = (
     "4. Лидерборд в закрепе обновляется сам.\n\n"
     "Пропустила день — огонёк сгорает, стрик начинается заново. "
     "Мат в чате гасит огонёк сразу.\n\n"
-    "<i>Стрик общий: ответила в личке — засчиталось везде.</i>"
+    "<i>Отмечать стрик будешь в боте — он засчитается в чате.</i>"
 )
 
 

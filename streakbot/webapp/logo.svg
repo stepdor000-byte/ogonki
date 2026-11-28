@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ЖирмаксDiscipline">
+  <defs>
+    <linearGradient id="jm" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd27a"/>
+      <stop offset="0.55" stop-color="#ffa53c"/>
+      <stop offset="1" stop-color="#ff5d3a"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="18" fill="#0b0b11"/>
+  <rect x="3" y="3" width="58" height="58" rx="16" fill="url(#jm)"/>
+  <path d="M32 11.5 L37 25.4 L51.5 30.5 L37 35.6 L32 49.5 L27 35.6 L12.5 30.5 L27 25.4 Z" fill="#fff" opacity=".97"/>
+  <path d="M24.5 31.2 L29.8 36.6 L40.5 25.6" fill="none" stroke="#e2531f" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

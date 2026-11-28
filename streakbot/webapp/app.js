@@ -306,7 +306,94 @@ function render(data) {
   const done = Object.keys(HABITS).filter((key) => (data.habits || {})[key] && data.habits[key].status).length;
   if (el("brand-done")) el("brand-done").textContent = done;
   document.body.dataset.ready = "1";
+  hideSplash();
+  maybeStartTour();
 }
+
+/* ---------- загрузочный экран ---------- */
+
+const bootAt = Date.now();
+
+function hideSplash() {
+  const splash = el("splash");
+  if (!splash || splash.classList.contains("is-hidden")) return;
+  const wait = Math.max(0, 750 - (Date.now() - bootAt));
+  setTimeout(() => splash.classList.add("is-hidden"), wait);
+}
+
+/* ---------- обучение ---------- */
+
+const TOUR_KEY = "jmd_tour_v1";
+
+const TOUR_STEPS = [
+  {
+    sel: '.dock [data-view="board"]',
+    text: "Внизу — три вкладки: лидерборд чата, твои чаты и профиль. Переключайся в один тап.",
+  },
+  {
+    sel: ".habit",
+    text: "Это твои привычки. Нажми на карточку — день засчитан, огонёк растёт. Нажми ещё раз, чтобы снять.",
+  },
+  {
+    sel: '.dock [data-view="profile"]',
+    text: "В профиле — текущий стрик, рекорд и достижения. Открывай, когда хочется посмотреть, как растёшь.",
+  },
+];
+
+let tourStep = 0;
+
+function maybeStartTour() {
+  let seen = null;
+  try {
+    seen = localStorage.getItem(TOUR_KEY);
+  } catch (error) {
+    return;
+  }
+  if (seen) return;
+  setTimeout(() => {
+    tourStep = 0;
+    el("tour").hidden = false;
+    showTourStep();
+  }, 900);
+}
+
+function showTourStep() {
+  const step = TOUR_STEPS[tourStep];
+  const target = step && document.querySelector(step.sel);
+  if (!step || !target) return finishTour();
+  const rect = target.getBoundingClientRect();
+  const pad = 6;
+  const hole = el("tour-hole");
+  hole.style.top = `${Math.max(4, rect.top - pad)}px`;
+  hole.style.left = `${Math.max(4, rect.left - pad)}px`;
+  hole.style.width = `${Math.min(window.innerWidth - 8, rect.width + pad * 2)}px`;
+  hole.style.height = `${Math.min(window.innerHeight - 8, rect.height + pad * 2)}px`;
+
+  const card = el("tour-card");
+  const below = rect.top + rect.height / 2 < window.innerHeight / 2;
+  card.style.top = below ? `${rect.bottom + 18}px` : `${Math.max(16, rect.top - 168)}px`;
+
+  el("tour-count").textContent = `${tourStep + 1} / ${TOUR_STEPS.length}`;
+  el("tour-text").textContent = step.text;
+  el("tour-next").textContent = tourStep === TOUR_STEPS.length - 1 ? "Понятно" : "Далее";
+}
+
+function finishTour() {
+  el("tour").hidden = true;
+  try {
+    localStorage.setItem(TOUR_KEY, "1");
+  } catch (error) {
+    /* приватный режим — просто не запоминаем */
+  }
+}
+
+el("tour-next").addEventListener("click", () => {
+  tourStep += 1;
+  if (tourStep >= TOUR_STEPS.length) return finishTour();
+  showTourStep();
+});
+
+el("tour-skip").addEventListener("click", finishTour);
 
 /* ---------- действия ---------- */
 
@@ -317,6 +404,7 @@ async function load(chatId) {
   } catch (error) {
     toast(error.message);
     el("hint").textContent = error.message;
+    hideSplash();
   }
 }
 
