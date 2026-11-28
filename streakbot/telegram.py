@@ -80,6 +80,16 @@ class Bot:
     def send_dice(self, chat_id, emoji="🎯"):
         return self.call("sendDice", {"chat_id": chat_id, "emoji": emoji})
 
+    def set_reaction(self, chat_id, message_id, emoji="🔥"):
+        return self.call(
+            "setMessageReaction",
+            {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "reaction_type": {"type": "emoji", "emoji": emoji},
+            },
+        )
+
     def user_photo(self, user_id):
         """Аватар из профиля Telegram: байты картинки или None."""
         photos = self.call("getUserProfilePhotos", {"user_id": user_id, "limit": 1})

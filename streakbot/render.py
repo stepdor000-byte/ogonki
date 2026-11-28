@@ -112,15 +112,26 @@ def board_keyboard(profiles, day, webapp_url=None):
         for habit in HABITS:
             state = profile["habits"][habit]
             dot = "🔴" if state["blocked"] else ("🟢" if state["status"] else "⚪️")
-            row.append(
-                {
-                    "text": f"{dot} {HABIT_EMOJI[habit]} {profile['name'][:12]}",
-                    "callback_data": f"t:{habit}:{profile['user_id']}",
-                }
-            )
+            button = {
+                "text": f"{dot} {HABIT_EMOJI[habit]} {profile['name'][:12]}",
+                "callback_data": f"t:{habit}:{profile['user_id']}",
+            }
+            if state["blocked"]:
+                button["style"] = "danger"
+            elif state["status"]:
+                button["style"] = "success"
+            row.append(button)
         rows.append(row)
     if webapp_url:
-        rows.append([{"text": "📊 Открыть приложение", "web_app": {"url": webapp_url}}])
+        rows.append(
+            [
+                {
+                    "text": "📊 Открыть приложение",
+                    "web_app": {"url": webapp_url},
+                    "style": "primary",
+                }
+            ]
+        )
     return {"inline_keyboard": rows}
 
 
@@ -170,11 +181,11 @@ def status_text(profile, day):
 def dm_question(day, name=""):
     hello = f"{esc(name)}, " if name else ""
     return (
-        f"🔥 <b>Огоньки · {short_day(day)}</b>\n{BAR}\n"
-        f"{hello}как день? Отметь, что закрыл:\n\n"
-        f"{HABIT_EMOJI['mat']} маты — держал язык?\n"
-        f"{HABIT_EMOJI['pp']} пп — питался правильно?\n\n"
-        "<i>Ответь кнопками — огонёк и лидерборд в чате обновятся сразу.</i>"
+        f"🔥 <b>ОГОНЬКИ</b> · {short_day(day)}\n"
+        f"<blockquote>{hello}вечерняя отметка. Как прошёл день?</blockquote>\n"
+        f"🤬 <b>Маты</b> — держал язык за зубами?\n"
+        f"🥗 <b>ПП</b> — питался правильно?\n\n"
+        f"<i>Одна кнопка — и огонёк в чате продлён ✨</i>"
     )
 
 
@@ -182,27 +193,38 @@ def dm_keyboard(day):
     return {
         "inline_keyboard": [
             [
-                {"text": "✅ всё выполнил", "callback_data": f"d:all:{day}"},
-                {"text": "❌ всё мимо", "callback_data": f"d:none:{day}"},
+                {
+                    "text": "🔥 Всё закрыл — огоньки горят",
+                    "callback_data": f"d:all:{day}",
+                    "style": "success",
+                }
             ],
             [
-                {"text": "🤬 маты — да", "callback_data": f"d:mat+:{day}"},
-                {"text": "🤬 маты — нет", "callback_data": f"d:mat-:{day}"},
+                {
+                    "text": "💤 Сегодня мимо",
+                    "callback_data": f"d:none:{day}",
+                    "style": "danger",
+                }
             ],
             [
-                {"text": "🥗 пп — да", "callback_data": f"d:pp+:{day}"},
-                {"text": "🥗 пп — нет", "callback_data": f"d:pp-:{day}"},
+                {"text": "🤬 Маты — держал", "callback_data": f"d:mat+:{day}", "style": "success"},
+                {"text": "🤬 Сорвался", "callback_data": f"d:mat-:{day}", "style": "danger"},
+            ],
+            [
+                {"text": "🥗 ПП — держал", "callback_data": f"d:pp+:{day}", "style": "success"},
+                {"text": "🥗 Сорвался", "callback_data": f"d:pp-:{day}", "style": "danger"},
             ],
         ]
     }
 
 
 def dm_answer_text(profile, day, note=""):
-    lines = [f"🔥 <b>Огоньки · {short_day(day)}</b>", BAR]
+    lines = [f"🔥 <b>ОГОНЬКИ</b> · {short_day(day)}"]
+    lines.append("<blockquote>Ответ записан — лидерборд обновлён 📌</blockquote>")
     for habit in HABITS:
         state = profile["habits"][habit]
         if state["blocked"]:
-            lines.append(f"{HABIT_EMOJI[habit]} {HABIT_NAME[habit]} — 🚫 мат в чате")
+            lines.append(f"{HABIT_EMOJI[habit]} <b>{HABIT_NAME[habit]}</b> — 🚫 мат в чате")
         else:
             lines.append(
                 f"{HABIT_EMOJI[habit]} {HABIT_NAME[habit]} — {fire_line(state['streak'])} "
@@ -210,7 +232,7 @@ def dm_answer_text(profile, day, note=""):
             )
     if note:
         lines += ["", f"<i>{note}</i>"]
-    lines += ["", "<i>Поменять ответ — нажми кнопку ещё раз</i>"]
+    lines += ["", "<i>Поменять ответ — жми кнопку ещё раз ✨</i>"]
     return "\n".join(lines)
 
 
@@ -239,11 +261,11 @@ def announce_text(profile, habits, day):
     parts = []
     for habit in habits:
         state = profile["habits"][habit]
-        parts.append(f"{HABIT_EMOJI[habit]} {HABIT_NAME[habit]} — {fire_line(state['streak'])}")
+        parts.append(f"{HABIT_EMOJI[habit]} {fire_line(state['streak'])}")
     return (
         f"✨🔥 <b>{esc(profile['name'])}</b> — огонёк продлён · {short_day(day)}\n"
-        + " · ".join(parts)
-        + "\n<i>лидерборд обновлён</i>"
+        + f"<blockquote>" + " · ".join(parts) + "</blockquote>"
+        + "<i>лидерборд в закрепе обновлён 📌</i>"
     )
 
 

@@ -388,6 +388,11 @@ class BotApp:
             else f"⬜ {name}: {label} снято"
         )
         self.bot.answer_callback_query(callback_id, toast)
+        if result == "done" and message.get("message_id"):
+            try:
+                self.bot.set_reaction(chat_id, message["message_id"], "🔥")
+            except ApiError as error:
+                print(f"реакция {chat_id}: {error.description}")
         if result == "done" and state["streak"] in render.MILESTONES:
             self.celebrate(chat_id, name, state["streak"])
         self.refresh_board(chat_id, message, day)
@@ -474,6 +479,11 @@ class BotApp:
                 if "message is not modified" not in (error.description or ""):
                     print(f"ответ в личке: {error.description}")
         self.bot.answer_callback_query(callback_id, "Записал ✅")
+        if message_id:
+            try:
+                self.bot.set_reaction(chat_id, message_id, "🔥")
+            except ApiError as error:
+                print(f"реакция {chat_id}: {error.description}")
         self.refresh_pins([chat["chat_id"] for chat in self.store.chats_of(user_id)])
         if changed:
             self.announce(user_id, changed, day)

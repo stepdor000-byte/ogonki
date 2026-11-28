@@ -31,6 +31,11 @@ class FakeBot:
         self.dices.append({"chat_id": chat_id, "emoji": emoji})
         return {"message_id": 900 + len(self.dices)}
 
+    def set_reaction(self, chat_id, message_id, emoji="🔥"):
+        self.reactions = getattr(self, "reactions", [])
+        self.reactions.append({"chat_id": chat_id, "message_id": message_id, "emoji": emoji})
+        return {"ok": True}
+
     def send_message(self, chat_id, text, keyboard=None):
         self.sent.append({"chat_id": chat_id, "text": text, "keyboard": keyboard})
         return {"message_id": 500 + len(self.sent)}
