@@ -175,14 +175,14 @@ function habitCard(key, habit, index) {
   const done = Boolean(habit.status);
   const blocked = Boolean(habit.blocked);
   const classes = ["habit", done ? "is-done" : "", blocked ? "is-blocked" : ""].join(" ");
-  const label = blocked ? "🚫 мат в чате" : done ? "✅ закрыто" : "отметить";
+  const label = blocked ? "🚫 мат в чате" : done ? "✅ закрыто" : "";
   return `
     <button class="${classes}" data-habit="${key}" style="--i:${index}" ${blocked ? "disabled" : ""}>
       <span class="h-emoji">${meta.emoji}</span>
       <span class="h-title">${meta.short}</span>
       <span class="h-streak">${habit.streak}<small>${flame(habit.streak)}</small></span>
       <span class="h-meta">рекорд ${habit.best} · дней ${habit.days}</span>
-      <span class="h-state">${label}</span>
+      ${label ? `<span class="h-state">${label}</span>` : ""}
     </button>`;
 }
 
