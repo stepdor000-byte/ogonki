@@ -11,8 +11,8 @@ if (tg) {
 }
 
 const HABITS = {
-  mat: { emoji: "🤬", title: "Маты", short: "без мата" },
-  pp: { emoji: "🥗", title: "ПП", short: "правильное питание" },
+  mat: { emoji: "🤐", title: "Маты", short: "без мата" },
+  pp: { emoji: "🥦", title: "Питание", short: "правильное питание" },
 };
 const MEDALS = { 1: "🥇", 2: "🥈", 3: "🥉" };
 const MILESTONES = [3, 7, 14, 30, 60, 100];
@@ -304,6 +304,8 @@ function render(data) {
   renderProfile(data);
   renderBoard(data);
   renderChats(data);
+  const done = Object.keys(HABITS).filter((key) => (data.habits || {})[key] && data.habits[key].status).length;
+  if (el("brand-done")) el("brand-done").textContent = done;
   document.body.dataset.ready = "1";
 }
 

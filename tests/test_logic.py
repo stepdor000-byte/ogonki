@@ -72,8 +72,8 @@ def test_fire_line_like_the_chat():
 def test_board_text_has_sections_and_marks():
     text = render.board_text([profile("вера", 4, 0)], "2026-11-27", "Друзья")
     assert "СТРАЙК ДИСЦИПЛИНЫ" in text and "27.11" in text
-    assert "🥗 <b>пп</b>" in text
-    assert "🤬 <b>маты</b>" in text
+    assert "🥦 <b>пп</b>" in text
+    assert "🤐 <b>маты</b>" in text
     assert "🥇 <b>вера</b> — 🔥 4 <i>✅</i>" in text
 
 
@@ -102,7 +102,7 @@ def test_leaderboard_shows_totals_and_records():
 
 def test_habits_are_mat_and_pp():
     assert logic.HABITS == ("mat", "pp")
-    assert render.HABIT_EMOJI == {"mat": "🤬", "pp": "🥗"}
+    assert render.HABIT_EMOJI == {"mat": "🤐", "pp": "🥦"}
 
 
 def test_dm_keyboard_actions():
@@ -115,8 +115,8 @@ def test_dm_keyboard_actions():
 
 def test_dm_answer_text_marks_days():
     text = render.dm_answer_text(profile("вера", 3, 0), "2026-11-27")
-    assert "🤬 маты — 🔥 3" in text
-    assert "🥗 пп — ⬜" in text
+    assert "🤐 маты — 🔥 3" in text
+    assert "🥦 пп — ⬜" in text
 
 
 def test_status_text_has_records_and_progress():

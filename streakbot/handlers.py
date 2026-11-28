@@ -140,17 +140,34 @@ class BotApp:
         self.send_help(chat, is_private)
 
     def send_help(self, chat, is_private):
-        keyboard = None
+        rows = []
         if self.webapp_url:
-            keyboard = {
-                "inline_keyboard": [
-                    [{"text": "📊 Открыть приложение", "web_app": {"url": self.app_url(chat_field(chat, "chat_id"))}}]
+            rows.append(
+                [
+                    {
+                        "text": "📊 Открыть приложение",
+                        "web_app": {"url": self.app_url(chat_field(chat, "chat_id"))},
+                        "style": "primary",
+                    }
                 ]
-            }
+            )
+        invite = self.invite_url()
+        if invite:
+            rows.append([{"text": "👥 Добавить в чат", "url": invite, "style": "success"}])
+        keyboard = {"inline_keyboard": rows} if rows else None
         text = render.HELP
         if is_private and not self.store.chats_of(chat["chat_id"]):
             text += "\n\n<i>Пока ты не в игре: добавь бота в чат друзей и напиши там /join.</i>"
         self.bot.send_message(chat["chat_id"], text, keyboard=keyboard)
+
+    def invite_url(self):
+        if getattr(self, "_invite", None) is None:
+            try:
+                me = self.bot.get_me()
+                self._invite = f"https://t.me/{me.get('username')}?startgroup=true"
+            except ApiError:
+                self._invite = ""
+        return self._invite
 
     def cmd_join(self, chat, sender, arg, is_private):
         if is_private:
@@ -390,7 +407,9 @@ class BotApp:
         self.bot.answer_callback_query(callback_id, toast)
         if result == "done" and message.get("message_id"):
             try:
-                self.bot.set_reaction(chat_id, message["message_id"], "🔥")
+                self.bot.set_reaction(
+                    chat_id, message["message_id"], render.reaction(state["streak"], salt=1)
+                )
             except ApiError as error:
                 print(f"реакция {chat_id}: {error.description}")
         if result == "done" and state["streak"] in render.MILESTONES:
@@ -480,8 +499,9 @@ class BotApp:
                     print(f"ответ в личке: {error.description}")
         self.bot.answer_callback_query(callback_id, "Записал ✅")
         if message_id:
+            best = max(profile["habits"][habit]["streak"] for habit in HABITS)
             try:
-                self.bot.set_reaction(chat_id, message_id, "🔥")
+                self.bot.set_reaction(chat_id, message_id, render.reaction(best))
             except ApiError as error:
                 print(f"реакция {chat_id}: {error.description}")
         self.refresh_pins([chat["chat_id"] for chat in self.store.chats_of(user_id)])

@@ -36,6 +36,9 @@ class FakeBot:
         self.reactions.append({"chat_id": chat_id, "message_id": message_id, "emoji": emoji})
         return {"ok": True}
 
+    def get_me(self):
+        return {"username": "test_bot", "id": 1}
+
     def send_message(self, chat_id, text, keyboard=None):
         self.sent.append({"chat_id": chat_id, "text": text, "keyboard": keyboard})
         return {"message_id": 500 + len(self.sent)}
@@ -156,7 +159,7 @@ def test_pin_command_pins_leaderboard_and_keeps_it_fresh(env):
 
     app.handle(press(7, "t:pp:7"))
     assert bot.edits[-1]["message_id"] == pinned_id
-    assert "🥗" in bot.edits[-1]["text"]
+    assert "🥦" in bot.edits[-1]["text"]
 
 
 def test_mat_watch_burns_fire_and_locks_the_day(env):

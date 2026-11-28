@@ -2,9 +2,12 @@ import html
 
 from .logic import HABITS
 
-HABIT_EMOJI = {"mat": "🤬", "pp": "🥗"}
+HABIT_EMOJI = {"mat": "🤐", "pp": "🥦"}
 HABIT_NAME = {"mat": "маты", "pp": "пп"}
 HABIT_TITLE = {"mat": "без мата", "pp": "правильное питание"}
+
+BRAND = "ЖирмаксDiscipline"
+REACTIONS = ("🔥", "❤️", "👍", "💯", "⚡", "🎉", "🌟")
 
 MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 DOT = "•"
@@ -24,6 +27,11 @@ ACHIEVEMENTS = (
 
 def esc(value):
     return html.escape(str(value), quote=False)
+
+
+def reaction(streak, salt=0):
+    """Разные реакции на отметки: не только огонёк."""
+    return REACTIONS[(streak + salt) % len(REACTIONS)]
 
 
 def short_day(day):
@@ -181,7 +189,7 @@ def status_text(profile, day):
 def dm_question(day, name=""):
     hello = f"{esc(name)}, " if name else ""
     return (
-        f"🔥 <b>Огоньки · {short_day(day)}</b>\n\n"
+        f"🔥 <b>{BRAND} · {short_day(day)}</b>\n\n"
         f"{hello}отметь, что выполнено сегодня:\n"
         f"🤬 маты — без мата\n"
         f"🥗 пп — правильное питание"
@@ -218,7 +226,7 @@ def dm_keyboard(day):
 
 
 def dm_answer_text(profile, day, note=""):
-    lines = [f"🔥 <b>Огоньки · {short_day(day)}</b>", ""]
+    lines = [f"🔥 <b>{BRAND} · {short_day(day)}</b>", ""]
     lines.append("Ответ записан, лидерборд обновлён.")
     for habit in HABITS:
         state = profile["habits"][habit]
@@ -236,22 +244,17 @@ def dm_answer_text(profile, day, note=""):
 
 
 HELP = (
-    "🔥 <b>Огоньки</b>\n"
+    f"🔥 <b>{BRAND}</b>\n"
     f"{BAR}\n"
-    "Стрик за дисциплину: 🤬 маты и 🥗 пп (правильное питание).\n\n"
-    "<b>В чате</b>\n"
-    "/checkin — доска на сегодня с кнопками\n"
-    "/join — вступить в игру\n"
-    "/status — мои огоньки\n"
-    "/pin — закрепить лидерборд\n"
-    "/settime 20 — доска каждый день в 20:00 (off — выключить)\n"
-    "/asktime 20 — опрос в личке в 20:00 (off — выключить)\n"
-    "/matwatch on|off — гасить огонёк за мат в чате\n"
-    "/leave — выйти из игры\n\n"
-    "<b>В личке</b>\n"
-    "/ask — ответить на опрос сейчас\n"
-    "/stop — не присылать опрос\n\n"
-    "<i>Стрик общий на человека: ответил в личке — засчиталось везде.</i>"
+    "Дисциплина для своих: 🤐 без мата и 🥦 правильное питание.\n\n"
+    "Как играть:\n"
+    "1. Добавь меня в чат с подругами.\n"
+    "2. Каждая пишет /join — появляются свои кнопки.\n"
+    "3. В 20:00 отмечаетесь: выполнено или нет.\n"
+    "4. Лидерборд в закрепе обновляется сам.\n\n"
+    "Пропустила день — огонёк сгорает, стрик начинается заново. "
+    "Мат в чате гасит огонёк сразу.\n\n"
+    "<i>Стрик общий: ответила в личке — засчиталось везде.</i>"
 )
 
 

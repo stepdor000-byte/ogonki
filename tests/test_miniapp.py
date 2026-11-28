@@ -114,7 +114,7 @@ def test_http_endpoints(app):
         request = urllib.request.Request(host + "/")
         with urllib.request.urlopen(request, timeout=5) as response:
             page = response.read().decode()
-        assert "Огоньки" in page
+        assert "ЖирмаксDiscipline" in page
 
         with urllib.request.urlopen(host + "/health", timeout=5) as response:
             assert json.loads(response.read().decode())["ok"] is True
