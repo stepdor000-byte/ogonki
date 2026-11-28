@@ -93,7 +93,7 @@ async function loadPhoto() {
     const headers = {};
     if (tg && tg.initData) headers["X-Init-Data"] = tg.initData;
     const response = await fetch(authUrl("/api/photo"), { headers });
-    if (!response.ok) return;
+    if (response.status === 204 || !response.ok) return;
     setPhoto(URL.createObjectURL(await response.blob()));
   } catch (error) {
     /* без фото тоже красиво */

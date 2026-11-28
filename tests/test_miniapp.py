@@ -137,6 +137,27 @@ def test_state_exposes_profile_and_achievements(app):
     assert payload["user"]["photo"] is False
 
 
+def test_photo_endpoint_without_avatar_returns_204(app):
+    class NoPhotoBot:
+        def user_photo(self, user_id):
+            return None
+
+    app.bot = NoPhotoBot()
+    server = __import__("http.server", fromlist=["ThreadingHTTPServer"]).ThreadingHTTPServer(
+        ("127.0.0.1", 0), make_handler(app)
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        request = urllib.request.Request(host + "/api/photo", headers={"X-Init-Data": init_data(7)})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            assert response.status == 204
+            assert response.read() == b""
+    finally:
+        server.shutdown()
+
+
 def test_photo_endpoint_without_bot_returns_404(app):
     server = __import__("http.server", fromlist=["ThreadingHTTPServer"]).ThreadingHTTPServer(
         ("127.0.0.1", 0), make_handler(app)

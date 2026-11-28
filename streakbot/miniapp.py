@@ -268,6 +268,11 @@ def make_handler(miniapp):
                     return
                 body = miniapp.photo(user_id)
                 if not body:
+                    if miniapp.bot:
+                        self.send_response(204)
+                        self.send_header("Cache-Control", "private, max-age=300")
+                        self.end_headers()
+                        return
                     self.send_json({"error": "no photo"}, 404)
                     return
                 self.send_response(200)
