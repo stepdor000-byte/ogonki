@@ -10,7 +10,6 @@ BRAND = "ЖирмаксDiscipline"
 REACTIONS = ("🔥", "❤️", "👍", "💯", "⚡", "🎉", "🌟")
 
 MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
-DOT = "•"
 FIRE = "🔥"
 ANIM = "✨"
 BAR = "▰" * 14
@@ -78,69 +77,6 @@ def progress_bar(streak):
     target = next_milestone(streak)
     filled = min(14, round(streak / target * 14)) if target else 0
     return "▰" * filled + "▱" * (14 - filled)
-
-
-def person_line(profile, habit, place, with_mark=True):
-    state = profile["habits"][habit]
-    medal = MEDALS.get(place, DOT)
-    mark = f" <i>{state_mark(state)}</i>" if with_mark else ""
-    return f"{medal} <b>{esc(profile['name'])}</b> — {fire_line(state['streak'])}{mark}"
-
-
-def ranked(profiles, habit):
-    return sorted(
-        profiles,
-        key=lambda profile: (
-            -profile["habits"][habit]["streak"],
-            profile["name"].lower(),
-        ),
-    )
-
-
-def board_text(profiles, day, chat_title=""):
-    head = f"🔥 <b>СТРАЙК ДИСЦИПЛИНЫ</b> · {short_day(day)}"
-    if chat_title:
-        head += f"\n<i>{esc(chat_title)}</i>"
-    if not profiles:
-        return head + f"\n{BAR}\n\nПока пусто. Каждый пишет /join — появится своя пара кнопок."
-    lines = [head, BAR]
-    for habit in HABITS:
-        lines.append(f"\n{HABIT_EMOJI[habit]} <b>{HABIT_NAME[habit]}</b>")
-        for place, profile in enumerate(ranked(profiles, habit), 1):
-            lines.append("  " + person_line(profile, habit, place))
-    lines.append(BAR)
-    lines.append("<i>Нажми свою кнопку — пропустил день, огонёк сгорел</i>")
-    return "\n".join(lines)
-
-
-def board_keyboard(profiles, day, webapp_url=None):
-    rows = []
-    for profile in profiles:
-        row = []
-        for habit in HABITS:
-            state = profile["habits"][habit]
-            dot = "🔴" if state["blocked"] else ("🟢" if state["status"] else "⚪️")
-            button = {
-                "text": f"{dot} {HABIT_EMOJI[habit]} {profile['name'][:12]}",
-                "callback_data": f"t:{habit}:{profile['user_id']}",
-            }
-            if state["blocked"]:
-                button["style"] = "danger"
-            elif state["status"]:
-                button["style"] = "success"
-            row.append(button)
-        rows.append(row)
-    if webapp_url:
-        rows.append(
-            [
-                {
-                    "text": "📊 Открыть приложение",
-                    "web_app": {"url": webapp_url},
-                    "style": "primary",
-                }
-            ]
-        )
-    return {"inline_keyboard": rows}
 
 
 def leaderboard_text(profiles, day, title="", updated_at="", ask_hour=None):
@@ -287,8 +223,8 @@ HELP = (
     "Дисциплина: 🤐 без мата и 🥦 правильное питание.\n\n"
     "Как играть:\n"
     "1. Добавь меня в чат с подругами.\n"
-    "2. Каждая пишет /join — появляются свои кнопки.\n"
-    "3. В 20:00 отмечаетесь: выполнено или нет.\n"
+    "2. Каждая пишет /join — появляется место в лидерборде.\n"
+    "3. В 20:00 я пишу каждой в личку, отмечаетесь там.\n"
     "4. Лидерборд в закрепе обновляется сам.\n\n"
     "Пропустила день — огонёк сгорает, стрик начинается заново. "
     "Мат в чате гасит огонёк сразу.\n\n"
@@ -297,13 +233,13 @@ HELP = (
 
 
 def announce_text(profile, habits, day):
-    """Карточка в чат: кто продлил огонёк и сколько у него сейчас."""
+    """Карточка в чат: кто отметился и сколько у него сейчас."""
     parts = []
     for habit in habits:
         state = profile["habits"][habit]
         parts.append(f"{HABIT_EMOJI[habit]} {fire_line(state['streak'])}")
     return (
-        f"🔥 <b>{esc(profile['name'])}</b> — огонёк продлён · {short_day(day)}\n"
+        f"✅ <b>{esc(profile['name'])}</b> — стрик отмечен · {short_day(day)}\n"
         + " · ".join(parts)
         + "\n<i>лидерборд обновлён</i>"
     )

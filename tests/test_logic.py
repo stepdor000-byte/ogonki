@@ -69,26 +69,16 @@ def test_fire_line_like_the_chat():
     assert render.fire_line(3) == "🔥 3"
 
 
-def test_board_text_has_sections_and_marks():
-    text = render.board_text([profile("вера", 4, 0)], "2026-11-27", "Друзья")
-    assert "СТРАЙК ДИСЦИПЛИНЫ" in text and "27.11" in text
-    assert "🥦 <b>пп</b>" in text
-    assert "🤐 <b>маты</b>" in text
-    assert "🥇 <b>вера</b> — 🔥 4 <i>✅</i>" in text
+def test_announce_text_says_marked():
+    text = render.announce_text(profile("вера", 4, 0), ["mat", "pp"], "2026-11-27")
+    assert "вера" in text and "стрик отмечен" in text
+    assert "🤐" in text and "🥦" in text
+    assert "лидерборд обновлён" in text
 
 
-def test_board_text_for_empty_chat():
-    assert "/join" in render.board_text([], "2026-11-27")
-
-
-def test_board_keyboard_colour_dots_and_app_button():
-    profiles = [profile("вера", 4, 0, user_id=7)]
-    keyboard = render.board_keyboard(profiles, "2026-11-27", "https://app.example/")
-    rows = keyboard["inline_keyboard"]
-    assert rows[0][0]["callback_data"] == "t:mat:7"
-    assert rows[0][0]["text"].startswith("🟢")
-    assert rows[0][1]["text"].startswith("⚪")
-    assert rows[1][0]["web_app"]["url"] == "https://app.example/"
+def test_chat_has_no_marking_board():
+    assert not hasattr(render, "board_text")
+    assert not hasattr(render, "board_keyboard")
 
 
 def test_leaderboard_shows_totals_and_records():

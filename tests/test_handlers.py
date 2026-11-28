@@ -97,44 +97,39 @@ def press(user_id, data, chat=CHAT, start=77):
     }
 
 
-def test_join_announces_and_posts_board(env):
+def dm_press(user_id, data, start=91):
+    return press(user_id, data, {"id": user_id, "type": "private"}, start)
+
+
+def test_join_announces_and_posts_leaderboard(env):
     store, bot, app, _ = env
     app.handle(message(7, "/join"))
     assert store.is_member(CHAT["id"], 7)
     texts = " ".join(item["text"] for item in bot.sent)
     assert "в игре" in texts
     board = bot.sent[-1]
-    assert "СТРАЙК ДИСЦИПЛИНЫ" in board["text"]
-    assert board["keyboard"]["inline_keyboard"][0][0]["callback_data"] == "t:mat:7"
+    assert "ЛИДЕРБОРД" in board["text"]
+    buttons = [btn for row in board["keyboard"]["inline_keyboard"] for btn in row]
+    assert [btn["web_app"]["url"] for btn in buttons][0].startswith("https://app.example/")
+    assert not any(btn.get("callback_data", "").startswith("t:") for btn in buttons)
 
 
-def test_board_toggle_updates_streak_and_message(env):
-    store, bot, app, _ = env
-    app.handle(message(7, "/join"))
-    app.handle(press(7, "t:mat:7"))
-
-    assert store.streak_days(7, "mat") == {DAY}
-    assert "засчитано" not in bot.answers[-1]["text"]
-    assert "🔥 1" in bot.answers[-1]["text"]
-    assert bot.edits[-1]["message_id"] == 77
-    assert "🔥 1 <i>✅</i>" in bot.edits[-1]["text"]
-
-
-def test_foreign_button_is_rejected(env):
+def test_chat_buttons_never_mark_anyone(env):
     store, bot, app, _ = env
     app.handle(message(7, "/join"))
     app.handle(message(8, "/join", "Аня"))
+    app.handle(press(7, "t:mat:7"))
     app.handle(press(8, "t:mat:7"))
 
     assert store.streak_days(7, "mat") == set()
     assert bot.answers[-1]["alert"] is True
-    assert "только он" in bot.answers[-1]["text"]
+    assert "в личке" in bot.answers[-1]["text"]
 
 
 def test_stranger_press_asks_to_join(env):
     store, bot, app, _ = env
     app.handle(message(7, "/join"))
-    app.handle(press(9, "t:mat:9", start=70))
+    app.handle(dm_press(9, f"d:all:{DAY}", start=70))
     assert bot.answers[-1]["alert"] is True
     assert "join" in bot.answers[-1]["text"]
 
@@ -143,10 +138,10 @@ def test_streak_is_shared_between_chats(env):
     store, bot, app, _ = env
     app.handle(message(7, "/join"))
     app.handle(message(7, "/join", chat=OTHER))
-    app.handle(press(7, "t:mat:7"))
+    app.handle(dm_press(7, f"d:mat+:{DAY}"))
     app.handle(message(7, "/checkin", chat=OTHER))
 
-    assert "🔥 1 <i>✅</i>" in bot.sent[-1]["text"]
+    assert "🔥 1" in bot.sent[-1]["text"]
 
 
 def test_pin_command_pins_leaderboard_and_keeps_it_fresh(env):
@@ -158,7 +153,7 @@ def test_pin_command_pins_leaderboard_and_keeps_it_fresh(env):
     pinned_id = store.chat(CHAT["id"])["pin_message_id"]
     assert bot.pins and bot.pins[-1][1] == pinned_id
 
-    app.handle(press(7, "t:pp:7"))
+    app.handle(dm_press(7, f"d:pp+:{DAY}"))
     assert bot.edits[-1]["message_id"] == pinned_id
     assert "🥦" in bot.edits[-1]["text"]
 
@@ -171,8 +166,9 @@ def test_mat_watch_burns_fire_and_locks_the_day(env):
     assert store.is_blocked(7, "mat", DAY)
     assert "сгорел" in bot.sent[-1]["text"]
 
-    app.handle(press(7, "t:mat:7"))
+    app.handle(dm_press(7, f"d:mat+:{DAY}"))
     assert bot.answers[-1]["alert"] is True
+    assert "закрыт" in bot.answers[-1]["text"]
     assert store.streak_days(7, "mat") == set()
 
 
@@ -279,7 +275,7 @@ def test_command_aliases_map_to_same_action(env):
     store, bot, app, _ = env
     app.handle(message(7, "/я"))
     assert store.is_member(CHAT["id"], 7)
-    app.handle(press(7, "t:mat:7"))
+    app.handle(dm_press(7, f"d:mat+:{DAY}"))
     app.handle(message(7, "/стрик"))
     assert "без мата" in bot.sent[-1]["text"]
 
@@ -305,7 +301,7 @@ def test_milestone_streak_sends_dice(env):
     app.handle(message(7, "/join"))
     store.mark(7, "mat", "2026-11-25", 1, "chat", CHAT["id"])
     store.mark(7, "mat", "2026-11-26", 1, "chat", CHAT["id"])
-    app.handle(press(7, "t:mat:7"))
+    app.handle(dm_press(7, f"d:mat+:{DAY}"))
     assert bot.dices and bot.dices[-1]["emoji"] == "🎯"
 
 
@@ -323,7 +319,7 @@ def test_dm_answer_announces_in_chat_and_dices_on_milestone(env):
     app.handle(press(7, f"d:mat+:{DAY}", chat={"id": 7, "type": "private"}, start=1))
 
     chat_texts = [item["text"] for item in bot.sent if item["chat_id"] == CHAT["id"]]
-    assert any("огонёк продлён" in text for text in chat_texts)
+    assert any("стрик отмечен" in text for text in chat_texts)
     assert any("🔥 3" in text for text in chat_texts)
     assert bot.dices and bot.dices[-1]["chat_id"] == 7
 

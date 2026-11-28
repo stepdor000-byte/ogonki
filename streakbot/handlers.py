@@ -181,7 +181,7 @@ class BotApp:
             self.bot.send_message(
                 chat["chat_id"],
                 f"🔥 {name} в игре.\n{render.BAR}\n"
-                "Дальше: /checkin — доска с кнопками, или отвечай в личке на мой опрос.",
+                "Дальше: /checkin — лидерборд, или отвечай в личке на мой опрос.",
             )
             self.post_board(chat["chat_id"])
         else:
@@ -328,11 +328,9 @@ class BotApp:
 
     def post_board(self, chat_id, day=None):
         chat = self.store.chat(chat_id)
-        profiles, day = self.service.chat_profiles(chat_id, day)
-        keyboard = (
-            render.board_keyboard(profiles, day, self.app_url(chat_id)) if profiles else None
-        )
-        self.bot.send_message(chat_id, render.board_text(profiles, day, chat["title"]), keyboard=keyboard)
+        _, day = self.service.chat_profiles(chat_id, day)
+        text, keyboard = self.leaderboard_payload(chat)
+        self.bot.send_message(chat_id, text, keyboard=keyboard)
         self.store.mark_board(chat_id, day)
 
     def refresh_pins(self, chat_ids):
@@ -360,89 +358,15 @@ class BotApp:
             self.bot.answer_callback_query(callback_id)
             return
         if data.startswith("t:"):
-            self.on_board_toggle(query, data, message, chat_id, sender)
+            self.bot.answer_callback_query(
+                callback_id,
+                "Отмечай в личке — опрос приходит каждый вечер в 20:00.",
+                show_alert=True,
+            )
         elif data.startswith("d:"):
             self.on_dm_answer(query, data, message, chat_id, sender)
         else:
             self.bot.answer_callback_query(callback_id)
-
-    def on_board_toggle(self, query, data, message, chat_id, sender):
-        callback_id = query["id"]
-        habit, _, raw_owner = data[len("t:"):].partition(":")
-        if habit not in HABITS:
-            self.bot.answer_callback_query(callback_id)
-            return
-        try:
-            owner = int(raw_owner)
-        except ValueError:
-            self.bot.answer_callback_query(callback_id)
-            return
-        if sender.get("id") != owner:
-            member = self.store.user(owner)
-            name = esc(member["name"]) if member else "?"
-            self.bot.answer_callback_query(
-                callback_id, f"Это кнопки {name} — отмечается только он.", show_alert=True
-            )
-            return
-        if not self.store.is_member(chat_id, owner):
-            self.bot.answer_callback_query(callback_id, "Сначала /join в чате.", show_alert=True)
-            return
-        chat = self.store.chat(chat_id)
-        day = self.service.day_for(chat)
-        try:
-            result, state = self.service.mark(owner, habit, day, "chat", chat_id)
-        except LockedCheck:
-            self.bot.answer_callback_query(
-                callback_id, "Сегодня был мат — 🤐 закрыт. Огонёк пойдёт с завтрашнего дня.", show_alert=True
-            )
-            self.refresh_board(chat_id, message, day)
-            return
-        name = esc(self.store.user(owner)["name"])
-        label = render.HABIT_NAME[habit]
-        toast = (
-            f"✅ {name}: {label} — {render.fire_line(state['streak'])}"
-            if result == "done"
-            else f"⬜ {name}: {label} снято"
-        )
-        self.bot.answer_callback_query(callback_id, toast)
-        if result == "done" and message.get("message_id"):
-            try:
-                self.bot.set_reaction(
-                    chat_id, message["message_id"], render.reaction(state["streak"], salt=1)
-                )
-            except ApiError as error:
-                print(f"реакция {chat_id}: {error.description}")
-        if result == "done" and state["streak"] in render.MILESTONES:
-            self.celebrate(chat_id, name, state["streak"])
-        self.refresh_board(chat_id, message, day)
-        self.refresh_pins([chat_id])
-
-    def celebrate(self, chat_id, name, streak):
-        try:
-            self.bot.send_dice(chat_id, "🎯")
-            self.bot.send_message(
-                chat_id,
-                f"🎉✨ <b>{name}</b> — {streak} подряд! {render.FIRE * min(3, streak // 7 + 1)}",
-            )
-        except ApiError as error:
-            print(f"праздник {chat_id}: {error.description}")
-
-    def refresh_board(self, chat_id, message, day):
-        message_id = message.get("message_id")
-        if not message_id:
-            return
-        chat = self.store.chat(chat_id)
-        profiles, day = self.service.chat_profiles(chat_id, day)
-        try:
-            self.bot.edit_message(
-                chat_id,
-                message_id,
-                render.board_text(profiles, day, chat["title"]),
-                keyboard=render.board_keyboard(profiles, day, self.app_url(chat_id)) if profiles else None,
-            )
-        except ApiError as error:
-            if "message is not modified" not in (error.description or ""):
-                print(f"доска {chat_id}: {error.description}")
 
     def on_dm_answer(self, query, data, message, chat_id, sender):
         callback_id = query["id"]
