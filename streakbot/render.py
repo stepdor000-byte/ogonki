@@ -18,6 +18,8 @@ EMOJI_SLOTS = {
     "gear": ("🔧", "Мои привычки / настройки"),
     "shield": ("🔒", "Админ-панель"),
     "chart": ("📊", "Статистика / стрик"),
+    "cmd": ("📖", "Кнопка «Команды»"),
+    "admcmd": ("🔑", "Кнопка «Админ-команды»"),
 }
 
 HABIT_EMOJI = {"mat": EMOJI_SLOTS["mat"][0], "pp": EMOJI_SLOTS["pp"][0]}
@@ -216,6 +218,45 @@ def help_text(active_habits=None, in_game=True, custom=None):
         lines += ["", "<i>Пока ты не в игре — добавь бота в чат и напиши там</i> <code>/join</code>"]
     lines += ["", "↓ <b>Выбирай действие ниже</b>"]
     return "\n".join(lines)
+
+
+def commands_text(custom=None):
+    return (
+        f"{em('cmd', custom)} <b>Команды · {BRAND}</b>\n"
+        "<i>Нажми на любую команду — она скопируется одним касанием.</i>\n\n"
+        "<blockquote><b>В групповом чате:</b>\n"
+        "<code>/join</code> — <i>вступить в игру и появиться в лидерборде</i>\n"
+        "<code>/pin</code> — <i>создать и закрепить единый лидерборд</i>\n"
+        "<code>/checkin</code> — <i>показать текущий лидерборд в чате</i>\n"
+        "<code>/leave</code> — <i>выйти из игры в этом чате</i>\n"
+        "<code>/asktime 20</code> — <i>время вечернего опроса (или off)</i>\n"
+        "<code>/matwatch on</code> — <i>вкл/выкл авто-контроль мата (on / off)</i></blockquote>\n\n"
+        "<blockquote><b>В личке с ботом:</b>\n"
+        "<code>/start</code> — <i>главное меню и кнопка приложения</i>\n"
+        "<code>/ask</code> — <i>отметить сегодняшний день прямо сейчас</i>\n"
+        "<code>/habits</code> — <i>выбрать привычки (ПП и маты / только одно)</i>\n"
+        "<code>/status</code> — <i>посмотреть свои стрики и рекорды</i>\n"
+        "<code>/stop</code> — <i>приостановить вечерние опросы в личке</i></blockquote>\n\n"
+        "<i>Все настройки и стрики также доступны в приложении.</i>"
+    )
+
+
+def admin_commands_text(custom=None):
+    return (
+        f"{em('admcmd', custom)} <b>Админ-команды · {BRAND}</b>\n"
+        "<i>Нажми на команду, чтобы скопировать. Доступно только администратору.</i>\n\n"
+        "<blockquote><b>Команды:</b>\n"
+        "<code>/admin</code> — <i>открыть админ-панель (в боте и в приложении)</i>\n"
+        "<code>/pin</code> — <i>создать или перезакрепить единый лидерборд в группе</i>\n"
+        "<code>/asktime 20</code> — <i>изменить час вечернего опроса для чата</i>\n"
+        "<code>/matwatch off</code> — <i>выключить или включить ловлю мата в чате</i>\n"
+        "<code>/cancel</code> — <i>отменить текущий ввод в админке бота</i></blockquote>\n\n"
+        "<blockquote><b>Админ-панель в мини-аппе (вкладка «Админ»):</b>\n"
+        "• <b>Обзор:</b> <i>обновление закрепов, ручная рассылка опроса и объявления в группы</i>\n"
+        "• <b>Люди:</b> <i>база игроков, поиск, любое число дней, удаление огоньков, блок за мат, режим, кик</i>\n"
+        "• <b>Группы:</b> <i>база всех чатов, участники, авто-мат, время опроса и закреп лидерборда</i>\n"
+        "• <b>Эмодзи:</b> <i>привязка Telegram Premium emoji ID на текст и кнопки (или отправь эмодзи боту в</i> <code>/admin</code><i>)</i></blockquote>"
+    )
 
 
 def mode_text(active_habits, name="", first_time=False, custom=None):
@@ -517,6 +558,9 @@ def admin_home_keyboard(custom=None, admin_app_url=None):
         [
             btn("Чаты", icon="chat", custom=custom, callback_data="adm:chats"),
             btn("Объявление", icon="spark", custom=custom, callback_data="adm:broadcast"),
+        ],
+        [
+            btn("Админ-команды", icon="admcmd", custom=custom, callback_data="adm:commands"),
         ],
     ]
     return {"inline_keyboard": rows}

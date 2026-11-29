@@ -30,6 +30,8 @@ COMMAND_REACTIONS = {
     "/доска": "👀",
     "/admin": "🫡",
     "/админ": "🫡",
+    "/commands": "📖",
+    "/команды": "📖",
     "/leave": "😢",
     "/выйти": "😢",
     "/stop": "😴",
@@ -282,6 +284,8 @@ class BotApp:
         "/стоп": "stop",
         "/admin": "admin",
         "/админ": "admin",
+        "/commands": "commands",
+        "/команды": "commands",
     }
 
     def dispatch(self, chat, sender, command, arg, is_private, message_id=None):
@@ -327,6 +331,12 @@ class BotApp:
                     render.btn("Мой стрик", icon="chart", custom=ce, callback_data="me:status"),
                 ]
             )
+            cmd_row = [render.btn("Команды", icon="cmd", custom=ce, callback_data="me:commands")]
+            if self.is_admin(sender):
+                cmd_row.append(
+                    render.btn("Админ-команды", icon="admcmd", custom=ce, callback_data="adm:commands")
+                )
+            rows.append(cmd_row)
             if self.is_admin(sender):
                 admin_url = self.app_url(chat_field(chat, "chat_id"), view="admin")
                 if admin_url:
@@ -628,6 +638,14 @@ class BotApp:
             effect_id=EFFECT_LIKE if is_private else None,
         )
 
+    def cmd_commands(self, chat, sender, arg, is_private):
+        ce = self.custom_emojis()
+        self.bot.send_message(
+            chat["chat_id"],
+            render.commands_text(custom=ce),
+            effect_id=EFFECT_LIKE if is_private else None,
+        )
+
     def cmd_admin(self, chat, sender, arg, is_private):
         if not is_private:
             self.bot.send_message(chat["chat_id"], "Админ-панель работает только в личке с ботом.")
@@ -763,6 +781,13 @@ class BotApp:
             )
         elif action == "ask":
             self.send_question(user_id, force=True)
+        elif action == "commands":
+            ce = self.custom_emojis()
+            self.bot.send_message(
+                chat_id,
+                render.commands_text(custom=ce),
+                effect_id=EFFECT_LIKE,
+            )
 
     def on_mode_callback(self, query, data, message, chat_id, sender):
         callback_id = query["id"]
@@ -979,6 +1004,32 @@ class BotApp:
             self.admin_pending.pop(admin_id, None)
             self.bot.answer_callback_query(callback_id)
             self.send_admin_home(chat_id, message_id)
+            return
+
+        if action == "commands":
+            self.bot.answer_callback_query(callback_id)
+            admin_url = self.app_url(chat_id, view="admin")
+            kb = None
+            if admin_url:
+                kb = {
+                    "inline_keyboard": [
+                        [
+                            render.btn(
+                                "Открыть админку в приложении",
+                                style="primary",
+                                icon="shield",
+                                custom=ce,
+                                web_app={"url": admin_url},
+                            )
+                        ]
+                    ]
+                }
+            self.bot.send_message(
+                chat_id,
+                render.admin_commands_text(custom=ce),
+                keyboard=kb,
+                effect_id=EFFECT_LIKE,
+            )
             return
 
         if action == "users":

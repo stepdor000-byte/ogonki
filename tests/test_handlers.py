@@ -636,3 +636,52 @@ def test_contextual_reactions_and_dm_message_effects(env):
     store.set_streak(7, "pp", 3, DAY)
     app.handle(private(7, "/status", "Вера"))
     assert bot.sent[-1]["effect_id"] == EFFECT_HEART
+
+
+def test_commands_and_admin_commands_buttons_and_custom_emojis():
+    from streakbot.miniapp import MiniApp
+
+    store = Storage(":memory:")
+    bot = FakeBot()
+    clock = Clock()
+    service = Service(store, clock=clock)
+    app = BotApp(
+        store,
+        bot,
+        service=service,
+        webapp_url="https://app.example/",
+        clock=clock,
+        admin_ids={100},
+        admin_usernames={"boss"},
+    )
+    store.set_custom_emoji("cmd", "5368324170671202111")
+    store.set_custom_emoji("admcmd", "5368324170671202222")
+
+    # Обычный пользователь видит «Команды» (с премиум-иконкой), но не «Админ-команды»
+    app.handle(private(7, "/start", "Вера"))
+    btns_user = [b for row in bot.sent[-1]["keyboard"]["inline_keyboard"] for b in row]
+    cmd_btn = next(b for b in btns_user if b.get("callback_data") == "me:commands")
+    assert cmd_btn["icon_custom_emoji_id"] == "5368324170671202111"
+    assert not any(b.get("callback_data") == "adm:commands" for b in btns_user)
+
+    app.handle(dm_press(7, "me:commands"))
+    assert "<code>/join</code>" in bot.sent[-1]["text"]
+    assert "<code>/habits</code>" in bot.sent[-1]["text"]
+
+    # Обычному пользователю админ-команды закрыты
+    app.handle(dm_press(7, "adm:commands"))
+    assert bot.answers[-1]["alert"] is True
+
+    # Админ видит обе кнопки и открывает админ-команды
+    app.handle(private(100, "/start", "Админ"))
+    btns_adm = [b for row in bot.sent[-1]["keyboard"]["inline_keyboard"] for b in row]
+    admcmd_btn = next(b for b in btns_adm if b.get("callback_data") == "adm:commands")
+    assert admcmd_btn["icon_custom_emoji_id"] == "5368324170671202222"
+
+    app.handle(press(100, "adm:commands", {"id": 100, "type": "private"}, start=50))
+    assert "<code>/admin</code>" in bot.sent[-1]["text"]
+
+    # В мини-аппе админ видит оба новых слота в разделе «Эмодзи»
+    mini = MiniApp(store, service, admin_ids={100})
+    slots = {item["slot"] for item in mini.admin_overview()["emojis"]}
+    assert {"cmd", "admcmd"} <= slots
