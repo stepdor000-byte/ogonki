@@ -202,7 +202,6 @@ class MiniApp:
                     "chat_id": chat["chat_id"],
                     "title": chat["title"] or f"Чат {chat['chat_id']}",
                     "ask_hour": chat["ask_hour"],
-                    "report_hour": chat["report_hour"],
                     "mat_watch": bool(chat["mat_watch"]),
                     "timezone": chat["timezone"],
                     "has_pin": bool(chat["pin_message_id"]),
@@ -308,16 +307,15 @@ class MiniApp:
             cid = int(chat_id)
             if self.store.is_member(cid, user_id) or self.is_admin(user_id, tg_user):
                 updates = {}
-                for field in ("ask_hour", "report_hour"):
-                    if field in payload:
-                        val = payload[field]
-                        if val is None or val == "" or val == "off":
-                            updates[field] = None
-                        else:
-                            h = int(val)
-                            if not 0 <= h <= 23:
-                                raise ValueError("hour must be 0..23")
-                            updates[field] = h
+                if "ask_hour" in payload:
+                    val = payload["ask_hour"]
+                    if val is None or val == "" or val == "off":
+                        updates["ask_hour"] = None
+                    else:
+                        h = int(val)
+                        if not 0 <= h <= 23:
+                            raise ValueError("hour must be 0..23")
+                        updates["ask_hour"] = h
                 if "mat_watch" in payload:
                     updates["mat_watch"] = int(bool(payload["mat_watch"]))
                 if "timezone" in payload and payload["timezone"]:
@@ -376,7 +374,6 @@ class MiniApp:
                     "chat_id": chat["chat_id"],
                     "title": chat["title"] or f"Чат {chat['chat_id']}",
                     "ask_hour": chat["ask_hour"],
-                    "report_hour": chat["report_hour"],
                     "mat_watch": bool(chat["mat_watch"]),
                     "timezone": chat["timezone"],
                     "has_pin": bool(chat["pin_message_id"]),
@@ -464,16 +461,15 @@ class MiniApp:
         elif action == "update_chat":
             cid = int(payload["chat_id"])
             updates = {}
-            for field in ("ask_hour", "report_hour"):
-                if field in payload:
-                    val = payload[field]
-                    if val is None or val == "" or val == "off":
-                        updates[field] = None
-                    else:
-                        h = int(val)
-                        if not 0 <= h <= 23:
-                            raise ValueError("hour must be 0..23")
-                        updates[field] = h
+            if "ask_hour" in payload:
+                val = payload["ask_hour"]
+                if val is None or val == "" or val == "off":
+                    updates["ask_hour"] = None
+                else:
+                    h = int(val)
+                    if not 0 <= h <= 23:
+                        raise ValueError("hour must be 0..23")
+                    updates["ask_hour"] = h
             if "mat_watch" in payload:
                 updates["mat_watch"] = int(bool(payload["mat_watch"]))
             if "timezone" in payload and payload["timezone"]:

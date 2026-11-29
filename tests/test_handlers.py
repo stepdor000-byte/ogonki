@@ -314,9 +314,9 @@ def test_settime_and_asktime(env):
     store, bot, app, _ = env
     app.handle(message(7, "/join"))
     app.handle(message(7, "/settime 21"))
+    assert "Лидерборд теперь один" in bot.sent[-1]["text"]
     app.handle(message(7, "/asktime off"))
     chat = store.chat(CHAT["id"])
-    assert chat["report_hour"] == 21
     assert chat["ask_hour"] is None
 
 
@@ -603,3 +603,32 @@ def test_admin_panel_set_streak_delete_and_emojis():
         }
     )
     assert store.custom_emojis()["fire"] == "5368324170671202286"
+
+
+def test_contextual_reactions_and_dm_message_effects(env):
+    from streakbot.telegram import EFFECT_FIRE, EFFECT_HEART, EFFECT_LIKE
+
+    store, bot, app, _ = env
+    app.handle(message(7, "/join", "Вера"))
+    app.handle(private(7, "/start", "Вера"))
+    app.handle(private(7, "/habits", "Вера"))
+    app.handle(private(7, "спасибо большое!", "Вера"))
+    app.handle(private(7, "привет", "Вера"))
+    app.handle(private(7, "а как это работает?", "Вера"))
+
+    emojis = [r["emoji"] for r in bot.reactions]
+    assert "🎉" in emojis  # /join
+    assert "🔥" in emojis  # /start
+    assert "👌" in emojis  # /habits
+    assert "🥰" in emojis  # спасибо
+    assert "🤗" in emojis  # привет
+    assert "🤔" in emojis  # вопрос
+
+    dm_effects = [m["effect_id"] for m in bot.sent if m["chat_id"] == 7 and m["effect_id"]]
+    assert EFFECT_FIRE in dm_effects
+    assert EFFECT_LIKE in dm_effects
+
+    # Со стриком /status приходит с эффектом ❤️
+    store.set_streak(7, "pp", 3, DAY)
+    app.handle(private(7, "/status", "Вера"))
+    assert bot.sent[-1]["effect_id"] == EFFECT_HEART

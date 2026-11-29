@@ -8,7 +8,64 @@ from .logic import HABITS
 from .render import esc
 from .service import Service, local_now
 from .storage import LockedCheck
-from .telegram import ApiError, EFFECT_FIRE, EFFECT_PARTY
+from .telegram import ApiError, EFFECT_DISLIKE, EFFECT_FIRE, EFFECT_HEART, EFFECT_LIKE, EFFECT_PARTY
+
+COMMAND_REACTIONS = {
+    "/start": "🔥",
+    "/help": "❤️",
+    "/помощь": "❤️",
+    "/join": "🎉",
+    "/я": "🎉",
+    "/habits": "👌",
+    "/режим": "👌",
+    "/привычки": "👌",
+    "/status": "🏆",
+    "/me": "🏆",
+    "/стрик": "🏆",
+    "/ask": "⚡",
+    "/ответить": "⚡",
+    "/pin": "👍",
+    "/закрепить": "👍",
+    "/checkin": "👀",
+    "/доска": "👀",
+    "/admin": "🫡",
+    "/админ": "🫡",
+    "/leave": "😢",
+    "/выйти": "😢",
+    "/stop": "😴",
+    "/стоп": "😴",
+    "/asktime": "👌",
+    "/опрос": "👌",
+    "/settime": "👌",
+    "/время": "👌",
+    "/matwatch": "👌",
+    "/мат": "👌",
+}
+
+MAT_REACTIONS = ("😱", "🤯", "🤬")
+CASUAL_REACTIONS = ("👍", "🔥", "👀", "⚡", "🤩", "👏")
+
+
+def pick_text_reaction(text):
+    """Подбирает подходящую реакцию в зависимости от смысла сообщения."""
+    low = (text or "").strip().lower()
+    if not low:
+        return "👀"
+    if any(w in low for w in ("спасибо", "спс", "благодар", "люблю", "обожаю")):
+        return "🥰"
+    if any(w in low for w in ("круто", "класс", "супер", "кайф", "топ", "огонь", "отлично", "гуд")):
+        return "❤️"
+    if any(w in low for w in ("привет", "прив", "хай", "здаров", "ку ", "доброе", "добрый")) or low == "ку":
+        return "🤗"
+    if any(w in low for w in ("хах", "ахах", "лол", "ржу", ")))")):
+        return "😁"
+    if low.isdigit():
+        return "💯"
+    if any(w in low for w in ("блин", "жесть", "ужас", "сорвал", "сгорел", "груст", "печал")):
+        return "😢"
+    if "?" in low:
+        return "🤔"
+    return CASUAL_REACTIONS[sum(ord(ch) for ch in low) % len(CASUAL_REACTIONS)]
 
 
 def resolve_webapp_url(env=None):
@@ -172,15 +229,19 @@ class BotApp:
         # Ожидание ввода в админ-панели (число дней, премиум-эмодзи, объявление)
         if is_private and user_id in self.admin_pending and self.is_admin(sender):
             if text.lower() in ("/cancel", "отмена"):
+                self.try_react(chat_id, message.get("message_id"), "👌")
                 self.admin_pending.pop(user_id, None)
                 self.send_admin_home(chat_id)
                 return
             if not text.startswith("/"):
+                self.try_react(chat_id, message.get("message_id"), pick_text_reaction(text))
                 self.handle_admin_input(user_id, chat_id, message)
                 return
 
         if not text.startswith("/"):
-            if not is_private:
+            if is_private:
+                self.try_react(chat_id, message.get("message_id"), pick_text_reaction(text))
+            else:
                 self.watch_mat(chat, sender, text, message.get("message_id"))
             return
 
@@ -226,8 +287,13 @@ class BotApp:
     def dispatch(self, chat, sender, command, arg, is_private, message_id=None):
         action = self.COMMANDS.get(command)
         if action is None:
+            if is_private:
+                self.try_react(chat["chat_id"], message_id, "🤔")
             return False
         self._last_message_id = message_id
+        react = COMMAND_REACTIONS.get(command)
+        if react:
+            self.try_react(chat["chat_id"], message_id, react)
         getattr(self, f"cmd_{action}")(chat, sender, arg, is_private)
         return True
 
@@ -235,8 +301,6 @@ class BotApp:
         if is_private and arg.lower() == "mode":
             self.cmd_habits(chat, sender, "", is_private)
             return
-        if is_private:
-            self.try_react(chat["chat_id"], getattr(self, "_last_message_id", None), "🔥")
         self.send_help(chat, is_private, sender=sender)
 
     def send_help(self, chat, is_private, sender=None):
@@ -291,7 +355,9 @@ class BotApp:
                     )
         keyboard = {"inline_keyboard": rows} if rows else None
         text = render.help_text(active_habits=active, in_game=in_game, custom=ce)
-        self.bot.send_message(chat["chat_id"], text, keyboard=keyboard)
+        self.bot.send_message(
+            chat["chat_id"], text, keyboard=keyboard, effect_id=EFFECT_FIRE if is_private else None
+        )
 
     def cmd_habits(self, chat, sender, arg, is_private):
         ce = self.custom_emojis()
@@ -327,6 +393,7 @@ class BotApp:
             chat["chat_id"],
             render.mode_text(active, display_name(sender), first_time=first, custom=ce),
             keyboard=render.mode_keyboard(active, include_back=True, custom=ce),
+            effect_id=EFFECT_LIKE,
         )
 
     def bot_username(self):
@@ -446,7 +513,12 @@ class BotApp:
                     ]
                 ]
             }
-        self.bot.send_message(chat["chat_id"], render.status_text(profile, day, custom=ce), keyboard=kb)
+        self.bot.send_message(
+            chat["chat_id"],
+            render.status_text(profile, day, custom=ce),
+            keyboard=kb,
+            effect_id=(EFFECT_HEART if profile["total"] > 0 else EFFECT_LIKE) if is_private else None,
+        )
 
     def create_pinned_board(self, chat_id, notify_error=False):
         """Создаёт единственный лидерборд для чата, сохраняет его ID и закрепляет."""
@@ -482,7 +554,11 @@ class BotApp:
             self.bot.send_message(chat_id, "<i>Единый лидерборд закреплён и теперь будет обновляться сам.</i>")
 
     def cmd_board_hour(self, chat, sender, arg, is_private):
-        self.set_hour(chat, arg, "report_hour", is_private)
+        self.bot.send_message(
+            chat["chat_id"],
+            "Лидерборд теперь один — закрепи его командой <code>/pin</code> (или в админ-панели), и он будет обновляться сам.\n"
+            "<i>Настроить время вечернего опроса в личке:</i> <code>/asktime 20</code>",
+        )
 
     def cmd_ask_hour(self, chat, sender, arg, is_private):
         self.set_hour(chat, arg, "ask_hour", is_private)
@@ -547,7 +623,9 @@ class BotApp:
             return
         self.store.set_dm(user_id, False)
         self.bot.send_message(
-            chat["chat_id"], "Ок, опрос в личку больше не присылаю. Вернуть — <code>/ask</code>."
+            chat["chat_id"],
+            "Ок, опрос в личку больше не присылаю. Вернуть — <code>/ask</code>.",
+            effect_id=EFFECT_LIKE if is_private else None,
         )
 
     def cmd_admin(self, chat, sender, arg, is_private):
@@ -677,7 +755,12 @@ class BotApp:
                     ]
                 ]
             }
-            self.bot.send_message(chat_id, render.status_text(profile, day, custom=ce), keyboard=kb)
+            self.bot.send_message(
+                chat_id,
+                render.status_text(profile, day, custom=ce),
+                keyboard=kb,
+                effect_id=EFFECT_HEART if profile["total"] > 0 else EFFECT_LIKE,
+            )
         elif action == "ask":
             self.send_question(user_id, force=True)
 
@@ -699,6 +782,7 @@ class BotApp:
                 chat_id,
                 render.mode_text(active, display_name(sender), custom=ce),
                 keyboard=render.mode_keyboard(active, include_back=True, custom=ce),
+                effect_id=EFFECT_LIKE,
             )
             return
 
@@ -787,8 +871,11 @@ class BotApp:
                     print(f"ответ в личке: {error.description}")
         self.bot.answer_callback_query(callback_id, "Записал ✅")
         if message_id:
-            best = max((profile["habits"][habit]["streak"] for habit in active), default=0)
-            self.try_react(chat_id, message_id, render.reaction(best))
+            if action == "none":
+                self.try_react(chat_id, message_id, "😢")
+            else:
+                best = max((profile["habits"][habit]["streak"] for habit in active), default=0)
+                self.try_react(chat_id, message_id, render.reaction(best))
         self.refresh_pins([chat["chat_id"] for chat in self.store.chats_of(user_id)])
         if changed:
             self.announce(user_id, changed, day)
@@ -836,7 +923,7 @@ class BotApp:
                 return
             except ApiError:
                 pass
-        self.bot.send_message(chat_id, text, keyboard=kb)
+        self.bot.send_message(chat_id, text, keyboard=kb, effect_id=EFFECT_LIKE)
 
     def send_admin_users(self, chat_id, page=0, message_id=None):
         ce = self.custom_emojis()
@@ -855,7 +942,7 @@ class BotApp:
                 return
             except ApiError:
                 pass
-        self.bot.send_message(chat_id, text, keyboard=kb)
+        self.bot.send_message(chat_id, text, keyboard=kb, effect_id=EFFECT_LIKE)
 
     def send_admin_user(self, chat_id, target_id, message_id=None, notice=""):
         ce = self.custom_emojis()
@@ -874,7 +961,7 @@ class BotApp:
                 return
             except ApiError:
                 pass
-        self.bot.send_message(chat_id, text, keyboard=kb)
+        self.bot.send_message(chat_id, text, keyboard=kb, effect_id=EFFECT_LIKE)
 
     def on_admin_callback(self, query, data, message, chat_id, sender):
         callback_id = query["id"]
@@ -1209,6 +1296,7 @@ class BotApp:
                 custom=ce,
             ),
             keyboard=keyboard,
+            effect_id=EFFECT_FIRE,
         )
         self.store.mark_asked(user_id, day)
 
@@ -1228,7 +1316,7 @@ class BotApp:
         if not MAT_RE.search(text):
             return
         self.store.block(user_id, "mat", day, chat_id)
-        self.try_react(chat_id, message_id, "😱")
+        self.try_react(chat_id, message_id, MAT_REACTIONS[user_id % len(MAT_REACTIONS)])
         ce = self.custom_emojis()
         name = esc(display_name(sender))
         self.bot.send_message(
@@ -1278,6 +1366,7 @@ class BotApp:
                     user_id,
                     render.remind_text(stage, day, member["name"], custom=ce),
                     keyboard=self.dm_keyboard_for(user_id, day),
+                    effect_id=EFFECT_HEART if stage == "first" else EFFECT_FIRE,
                 )
                 self.store.mark_reminded(user_id, day, stage)
             except ApiError as error:
@@ -1309,6 +1398,7 @@ class BotApp:
                     user_id,
                     render.streak_lost_text(member["name"], best, today, custom=ce),
                     keyboard=self.dm_keyboard_for(user_id, today),
+                    effect_id=EFFECT_DISLIKE,
                 )
                 self.store.mark_loss(user_id, today)
             except ApiError as error:

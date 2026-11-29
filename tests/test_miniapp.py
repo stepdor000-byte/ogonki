@@ -105,7 +105,6 @@ def test_settings_and_week_in_miniapp(app):
             "habits": ["pp"],
             "chat_id": CHAT,
             "ask_hour": 21,
-            "report_hour": "off",
             "mat_watch": False,
             "timezone": "Asia/Almaty",
         },
@@ -114,7 +113,7 @@ def test_settings_and_week_in_miniapp(app):
     assert updated["active_habits"] == ["pp"]
     chat = updated["chats"][0]
     assert chat["ask_hour"] == 21
-    assert chat["report_hour"] is None
+    assert "report_hour" not in chat
     assert chat["mat_watch"] is False
     assert chat["timezone"] == "Asia/Almaty"
 
