@@ -465,49 +465,61 @@ def admin_home_text(users_count, chats_count, emoji_count, custom=None):
     )
 
 
-def admin_home_keyboard(custom=None):
-    return {
-        "inline_keyboard": [
+def admin_home_keyboard(custom=None, admin_app_url=None):
+    rows = []
+    if admin_app_url:
+        rows.append(
             [
                 btn(
-                    "Участники и огоньки",
+                    "Открыть админку в приложении",
                     style="primary",
-                    icon="fire",
+                    icon="shield",
                     custom=custom,
-                    callback_data="adm:users:0",
+                    web_app={"url": admin_app_url},
                 )
-            ],
-            [
-                btn(
-                    "Премиум-эмодзи",
-                    style="primary",
-                    icon="spark",
-                    custom=custom,
-                    callback_data="adm:emojis",
-                )
-            ],
-            [
-                btn(
-                    "Обновить лидерборды",
-                    style="success",
-                    icon="chart",
-                    custom=custom,
-                    callback_data="adm:refresh",
-                ),
-                btn(
-                    "Разослать опрос",
-                    style="primary",
-                    icon="chat",
-                    custom=custom,
-                    callback_data="adm:askall",
-                ),
-            ],
-            [
-                btn("Чаты", icon="chat", custom=custom, callback_data="adm:chats"),
-                btn("Объявление", icon="spark", custom=custom, callback_data="adm:broadcast"),
-            ],
-        ]
-    }
+            ]
+        )
+    rows += [
+        [
+            btn(
+                "Участники и огоньки",
+                style="primary",
+                icon="fire",
+                custom=custom,
+                callback_data="adm:users:0",
+            )
+        ],
+        [
+            btn(
+                "Премиум-эмодзи",
+                style="primary",
+                icon="spark",
+                custom=custom,
+                callback_data="adm:emojis",
+            )
+        ],
+        [
+            btn(
+                "Обновить лидерборды",
+                style="success",
+                icon="chart",
+                custom=custom,
+                callback_data="adm:refresh",
+            ),
+            btn(
+                "Разослать опрос",
+                style="primary",
+                icon="chat",
+                custom=custom,
+                callback_data="adm:askall",
+            ),
+        ],
+        [
+            btn("Чаты", icon="chat", custom=custom, callback_data="adm:chats"),
+            btn("Объявление", icon="spark", custom=custom, callback_data="adm:broadcast"),
+        ],
+    ]
+    return {"inline_keyboard": rows}
 
 
 def admin_users_text(total, page, pages, custom=None):

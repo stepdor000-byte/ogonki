@@ -264,17 +264,31 @@ class BotApp:
                 ]
             )
             if self.is_admin(sender):
-                rows.append(
-                    [
-                        render.btn(
-                            "Админ-панель",
-                            style="primary",
-                            icon="shield",
-                            custom=ce,
-                            callback_data="adm:home",
-                        )
-                    ]
-                )
+                admin_url = self.app_url(chat_field(chat, "chat_id"), view="admin")
+                if admin_url:
+                    rows.append(
+                        [
+                            render.btn(
+                                "Админ-панель",
+                                style="primary",
+                                icon="shield",
+                                custom=ce,
+                                web_app={"url": admin_url},
+                            )
+                        ]
+                    )
+                else:
+                    rows.append(
+                        [
+                            render.btn(
+                                "Админ-панель",
+                                style="primary",
+                                icon="shield",
+                                custom=ce,
+                                callback_data="adm:home",
+                            )
+                        ]
+                    )
         keyboard = {"inline_keyboard": rows} if rows else None
         text = render.help_text(active_habits=active, in_game=in_game, custom=ce)
         self.bot.send_message(chat["chat_id"], text, keyboard=keyboard)
@@ -541,13 +555,19 @@ class BotApp:
             custom=self.custom_emojis(),
         )
 
-    def app_url(self, chat_id=None):
+    def app_url(self, chat_id=None, view=None):
         if not self.webapp_url:
             return None
-        if chat_id is None:
-            return self.webapp_url
-        separator = "&" if "?" in self.webapp_url else "?"
-        return f"{self.webapp_url}{separator}chat={chat_id}"
+        url = self.webapp_url
+        params = []
+        if chat_id is not None:
+            params.append(f"chat={chat_id}")
+        if view:
+            params.append(f"view={view}")
+        if not params:
+            return url
+        separator = "&" if "?" in url else "?"
+        return f"{url}{separator}{'&'.join(params)}"
 
     def leaderboard_payload(self, chat):
         chat_id = chat["chat_id"]
@@ -792,7 +812,8 @@ class BotApp:
         users_count = len(self.store.all_users())
         chats_count = sum(1 for c in self.store.chats() if c["is_group"])
         text = render.admin_home_text(users_count, chats_count, len(ce), custom=ce)
-        kb = render.admin_home_keyboard(custom=ce)
+        admin_app_url = self.app_url(chat_id, view="admin")
+        kb = render.admin_home_keyboard(custom=ce, admin_app_url=admin_app_url)
         if message_id:
             try:
                 self.bot.edit_message(chat_id, message_id, text, keyboard=kb)

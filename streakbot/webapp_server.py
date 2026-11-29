@@ -21,6 +21,7 @@ def main():
         dev=os.environ.get("MINIAPP_DEV") == "1",
         pinner=app.refresh_pins,
         bot=bot,
+        bot_app=app,
     )
     port = int(os.environ.get("PORT", "3000"))
     server = serve(miniapp, port)

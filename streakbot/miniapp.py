@@ -6,15 +6,18 @@ import os
 import threading
 import time
 import urllib.parse
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import logic
-from . import render
+from . import logic, render
+from .handlers import parse_admin_ids, parse_admin_usernames
 from .logic import HABITS
 from .storage import LockedCheck
+from .telegram import ApiError
 
 WEB_DIR = Path(__file__).parent / "webapp"
+WEEKDAY_RU = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 
 
 def verify_init_data(raw, token):
@@ -36,13 +39,35 @@ def verify_init_data(raw, token):
 
 
 class MiniApp:
-    def __init__(self, storage, service, token="", dev=False, pinner=None, bot=None):
+    def __init__(
+        self,
+        storage,
+        service,
+        token="",
+        dev=False,
+        pinner=None,
+        bot=None,
+        bot_app=None,
+        admin_ids=None,
+        admin_usernames=None,
+    ):
         self.store = storage
         self.service = service
         self.token = token
         self.dev = dev
         self.pinner = pinner
         self.bot = bot
+        self.bot_app = bot_app
+        self.admin_ids = (
+            set(admin_ids)
+            if admin_ids is not None
+            else parse_admin_ids(os.environ.get("ADMIN_IDS", ""))
+        )
+        self.admin_usernames = (
+            {u.lstrip("@").lower() for u in admin_usernames}
+            if admin_usernames is not None
+            else parse_admin_usernames(os.environ.get("ADMIN_USERNAMES", "fishingsol"))
+        )
         self.lock = threading.Lock()
         self.photo_lock = threading.Lock()
         self.photos = {}
@@ -70,27 +95,81 @@ class MiniApp:
         except json.JSONDecodeError:
             return {}
 
+    def is_admin(self, user_id, tg_user=None):
+        if user_id in self.admin_ids:
+            return True
+        uname = ""
+        if tg_user and tg_user.get("username"):
+            uname = str(tg_user["username"]).lstrip("@").lower()
+        else:
+            row = self.store.user(user_id)
+            if row and row["username"]:
+                uname = str(row["username"]).lstrip("@").lower()
+        if uname and uname in self.admin_usernames:
+            self.admin_ids.add(user_id)
+            return True
+        return False
+
+    def _refresh_chats(self, chat_ids=None):
+        if self.bot_app:
+            if chat_ids is None:
+                return self.bot_app.refresh_all_pins()
+            return self.bot_app.refresh_pins(chat_ids)
+        if self.pinner:
+            ids = chat_ids if chat_ids is not None else [c["chat_id"] for c in self.store.chats() if c["is_group"]]
+            self.pinner(ids)
+            return len(ids)
+        return 0
+
     # ---------- данные ----------
+    def week_payload(self, user_id, today_str):
+        """Последние 7 дней активности для мини-календаря огоньков в профиле."""
+        today = logic.to_date(today_str)
+        mat_days = self.store.streak_days(user_id, "mat")
+        pp_days = self.store.streak_days(user_id, "pp")
+        items = []
+        for offset in range(6, -1, -1):
+            d = today - timedelta(days=offset)
+            iso = logic.day_str(d)
+            items.append(
+                {
+                    "day": iso,
+                    "label": WEEKDAY_RU[d.weekday()],
+                    "num": d.day,
+                    "today": offset == 0,
+                    "mat": iso in mat_days,
+                    "pp": iso in pp_days,
+                    "blocked_mat": self.store.is_blocked(user_id, "mat", iso),
+                }
+            )
+        return items
+
     def state(self, user_id, chat_id=None, tg_user=None):
         user = self.store.user(user_id)
         chats = self.store.chats_of(user_id)
         tg_user = tg_user or {}
+        admin = self.is_admin(user_id, tg_user)
         if not chats:
+            today_str = self.service.day_for()
             return {
                 "user": {
                     "id": user_id,
                     "name": user["name"] if user else (tg_user.get("first_name") or ""),
-                    "username": tg_user.get("username", ""),
+                    "username": tg_user.get("username") or (user["username"] if user else ""),
                     "photo": bool(self.bot),
+                    "dm": bool(user["dm"]) if user else True,
                 },
+                "is_admin": admin,
                 "profile": self.profile_payload(None, 0, 0, 0),
-                "date": None,
+                "date": today_str,
                 "total": 0,
                 "active_habits": list(self.store.user_habits(user_id)),
                 "habits": {},
+                "week": self.week_payload(user_id, today_str),
                 "chats": [],
                 "active": None,
                 "in_game": False,
+                "chats_count": 0,
             }
         active = next((chat for chat in chats if chat["chat_id"] == chat_id), chats[0])
         day = self.service.day_for(active)
@@ -107,18 +186,26 @@ class MiniApp:
             "user": {
                 "id": user_id,
                 "name": profile["name"],
-                "username": tg_user.get("username", ""),
+                "username": tg_user.get("username") or profile["username"],
                 "photo": bool(self.bot),
+                "dm": profile["dm"],
             },
+            "is_admin": admin,
             "profile": self.profile_payload(profile, best, days, place, len(ordered)),
             "date": day,
             "total": profile["total"],
             "active_habits": list(active_h),
             "habits": self.habit_payload(profile),
+            "week": self.week_payload(user_id, day),
             "chats": [
                 {
                     "chat_id": chat["chat_id"],
                     "title": chat["title"] or f"Чат {chat['chat_id']}",
+                    "ask_hour": chat["ask_hour"],
+                    "report_hour": chat["report_hour"],
+                    "mat_watch": bool(chat["mat_watch"]),
+                    "timezone": chat["timezone"],
+                    "has_pin": bool(chat["pin_message_id"]),
                     "members": [
                         {
                             "user_id": item["user_id"],
@@ -188,6 +275,7 @@ class MiniApp:
             for habit, state in profile["habits"].items()
         }
 
+    # ---------- действия пользователя ----------
     def mark(self, user_id, habit, status, chat_id=None, day=None):
         if habit not in HABITS:
             raise ValueError("unknown habit")
@@ -199,21 +287,282 @@ class MiniApp:
         if day and day != today:
             raise ValueError("only today can be marked")
         self.store.set_status(user_id, habit, today, 1 if status else 0, "web", active["chat_id"])
-        if self.pinner:
-            self.pinner([chat["chat_id"] for chat in chats])
+        self._refresh_chats([chat["chat_id"] for chat in chats])
         return self.state(user_id, active["chat_id"])
 
     def set_mode(self, user_id, habits, chat_id=None):
         self.store.set_user_habits(user_id, habits or [])
         chats = self.store.chats_of(user_id)
-        if self.pinner and chats:
-            self.pinner([chat["chat_id"] for chat in chats])
+        if chats:
+            self._refresh_chats([chat["chat_id"] for chat in chats])
         return self.state(user_id, chat_id)
+
+    def update_settings(self, user_id, payload, tg_user=None):
+        chat_id = payload.get("chat_id")
+        if "habits" in payload and payload["habits"] is not None:
+            self.store.set_user_habits(user_id, payload["habits"])
+        if "dm" in payload and payload["dm"] is not None:
+            self.store.upsert_user(user_id)
+            self.store.set_dm(user_id, bool(payload["dm"]))
+        if chat_id is not None:
+            cid = int(chat_id)
+            if self.store.is_member(cid, user_id) or self.is_admin(user_id, tg_user):
+                updates = {}
+                for field in ("ask_hour", "report_hour"):
+                    if field in payload:
+                        val = payload[field]
+                        if val is None or val == "" or val == "off":
+                            updates[field] = None
+                        else:
+                            h = int(val)
+                            if not 0 <= h <= 23:
+                                raise ValueError("hour must be 0..23")
+                            updates[field] = h
+                if "mat_watch" in payload:
+                    updates["mat_watch"] = int(bool(payload["mat_watch"]))
+                if "timezone" in payload and payload["timezone"]:
+                    updates["timezone"] = str(payload["timezone"]).strip()[:40]
+                if updates:
+                    self.store.update_chat(cid, **updates)
+                    self._refresh_chats([cid])
+        else:
+            chats = self.store.chats_of(user_id)
+            if chats:
+                self._refresh_chats([c["chat_id"] for c in chats])
+        return self.state(user_id, int(chat_id) if chat_id is not None else None, tg_user)
+
+    def leave_chat(self, user_id, chat_id, tg_user=None):
+        cid = int(chat_id)
+        self.store.leave(cid, user_id)
+        self._refresh_chats([cid])
+        return self.state(user_id, None, tg_user)
+
+    # ---------- админ-панель ----------
+    def admin_overview(self):
+        day = self.service.day_for()
+        all_users = self.store.all_users()
+        group_chats = [c for c in self.store.chats() if c["is_group"]]
+        ce = self.store.custom_emojis()
+
+        users_out = []
+        active_streaks = 0
+        for row in all_users:
+            uid = row["user_id"]
+            prof = self.service.profile(uid, day, row["name"])
+            uchats = self.store.chats_of(uid)
+            for h in prof["active_habits"]:
+                if prof["habits"][h]["streak"] > 0:
+                    active_streaks += 1
+            users_out.append(
+                {
+                    "user_id": uid,
+                    "name": prof["name"],
+                    "username": prof["username"],
+                    "dm": prof["dm"],
+                    "active_habits": list(prof["active_habits"]),
+                    "habits": self.habit_payload(prof),
+                    "chats": [
+                        {"chat_id": c["chat_id"], "title": c["title"] or f"Чат {c['chat_id']}"}
+                        for c in uchats
+                    ],
+                }
+            )
+
+        chats_out = []
+        for chat in group_chats:
+            members = self.store.members(chat["chat_id"])
+            chats_out.append(
+                {
+                    "chat_id": chat["chat_id"],
+                    "title": chat["title"] or f"Чат {chat['chat_id']}",
+                    "ask_hour": chat["ask_hour"],
+                    "report_hour": chat["report_hour"],
+                    "mat_watch": bool(chat["mat_watch"]),
+                    "timezone": chat["timezone"],
+                    "has_pin": bool(chat["pin_message_id"]),
+                    "members_count": len(members),
+                    "members": [
+                        {
+                            "user_id": m["user_id"],
+                            "name": m["name"],
+                            "username": m["username"],
+                        }
+                        for m in members
+                    ],
+                }
+            )
+
+        emojis_out = [
+            {
+                "slot": slot,
+                "fallback": fallback,
+                "label": label,
+                "custom_id": ce.get(slot, ""),
+            }
+            for slot, (fallback, label) in render.EMOJI_SLOTS.items()
+        ]
+
+        return {
+            "date": day,
+            "stats": {
+                "users": len(users_out),
+                "chats": len(chats_out),
+                "active_streaks": active_streaks,
+                "custom_emojis": len(ce),
+            },
+            "users": users_out,
+            "chats": chats_out,
+            "emojis": emojis_out,
+        }
+
+    def admin_action(self, payload):
+        action = payload.get("action")
+        day = self.service.day_for()
+        msg = "Готово ✅"
+
+        if action == "set_streak":
+            uid = int(payload["user_id"])
+            habit = payload["habit"]
+            days = int(payload["days"])
+            if not 0 <= days <= 3650:
+                raise ValueError("days must be 0..3650")
+            self.store.set_streak(uid, habit, days, day)
+            self._refresh_chats()
+            msg = f"Огонёк «{render.HABIT_TITLE[habit]}» установлен: {days} дн."
+
+        elif action == "clear_streak":
+            uid = int(payload["user_id"])
+            habit = payload.get("habit", "all")
+            self.store.clear_streak(uid, None if habit == "all" else habit)
+            self._refresh_chats()
+            msg = "Все огоньки сброшены" if habit == "all" else f"Огонёк «{render.HABIT_TITLE[habit]}» удалён"
+
+        elif action == "set_block":
+            uid = int(payload["user_id"])
+            blocked = bool(payload.get("blocked"))
+            if blocked:
+                self.store.block(uid, "mat", day)
+                msg = "Блок за мат поставлен на сегодня"
+            else:
+                self.store.unblock(uid, "mat", day)
+                msg = "Блок за мат снят"
+            self._refresh_chats()
+
+        elif action == "set_mode":
+            uid = int(payload["user_id"])
+            self.store.set_user_habits(uid, payload.get("habits") or [])
+            self._refresh_chats()
+            msg = "Режим привычек игрока обновлён"
+
+        elif action == "kick":
+            uid = int(payload["user_id"])
+            cid = int(payload["chat_id"])
+            self.store.leave(cid, uid)
+            self._refresh_chats([cid])
+            msg = "Участник удалён из чата"
+
+        elif action == "update_chat":
+            cid = int(payload["chat_id"])
+            updates = {}
+            for field in ("ask_hour", "report_hour"):
+                if field in payload:
+                    val = payload[field]
+                    if val is None or val == "" or val == "off":
+                        updates[field] = None
+                    else:
+                        h = int(val)
+                        if not 0 <= h <= 23:
+                            raise ValueError("hour must be 0..23")
+                        updates[field] = h
+            if "mat_watch" in payload:
+                updates["mat_watch"] = int(bool(payload["mat_watch"]))
+            if "timezone" in payload and payload["timezone"]:
+                updates["timezone"] = str(payload["timezone"]).strip()[:40]
+            if updates:
+                self.store.update_chat(cid, **updates)
+                self._refresh_chats([cid])
+            msg = "Настройки чата сохранены"
+
+        elif action == "refresh_pins":
+            cid = payload.get("chat_id")
+            count = self._refresh_chats([int(cid)] if cid is not None else None)
+            msg = f"Обновлено закрепов: {count}"
+
+        elif action == "ask_all":
+            if not self.bot_app:
+                raise ValueError("bot is not connected")
+            sent = 0
+            seen = set()
+            for group in self.store.chats():
+                if not group["is_group"]:
+                    continue
+                for member in self.store.members(group["chat_id"]):
+                    uid = member["user_id"]
+                    if uid in seen or not member["dm"]:
+                        continue
+                    seen.add(uid)
+                    try:
+                        self.bot_app.send_question(uid, force=True)
+                        sent += 1
+                    except ApiError:
+                        pass
+            msg = f"Опрос отправлен: {sent} чел."
+
+        elif action == "broadcast":
+            if not self.bot:
+                raise ValueError("bot is not connected")
+            text = (payload.get("text") or "").strip()
+            if not text:
+                raise ValueError("empty message")
+            cid = payload.get("chat_id")
+            targets = (
+                [int(cid)]
+                if cid is not None and str(cid) != ""
+                else [c["chat_id"] for c in self.store.chats() if c["is_group"]]
+            )
+            ce = self.store.custom_emojis()
+            formatted = (
+                f"{render.em('spark', ce)} <b>{render.BRAND}</b>\n\n"
+                f"<blockquote>{render.esc(text)}</blockquote>"
+            )
+            sent = 0
+            for target_chat in targets:
+                try:
+                    self.bot.send_message(target_chat, formatted)
+                    sent += 1
+                except ApiError as error:
+                    print(f"рассылка {target_chat}: {error.description}")
+            msg = f"Объявление отправлено в {sent} из {len(targets)} чатов"
+
+        elif action == "set_emoji":
+            slot = payload.get("slot")
+            if slot not in render.EMOJI_SLOTS:
+                raise ValueError("unknown slot")
+            eid = (payload.get("emoji_id") or "").strip()
+            if eid:
+                if not eid.isdigit() or len(eid) < 10:
+                    raise ValueError("ID эмодзи должен состоять из цифр (от 10 знаков)")
+                self.store.set_custom_emoji(slot, eid)
+                msg = f"Премиум-эмодзи для «{render.EMOJI_SLOTS[slot][1]}» сохранён"
+            else:
+                self.store.clear_custom_emojis(slot)
+                msg = f"Слот «{render.EMOJI_SLOTS[slot][1]}» сброшен на обычный"
+            self._refresh_chats()
+
+        elif action == "reset_emojis":
+            self.store.clear_custom_emojis()
+            self._refresh_chats()
+            msg = "Все эмодзи сброшены на обычные"
+
+        else:
+            raise ValueError("unknown admin action")
+
+        return {"ok": True, "message": msg, "overview": self.admin_overview()}
 
 
 def make_handler(miniapp):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "StreakMini/1.0"
+        server_version = "StreakMini/2.0"
 
         def log_message(self, *args):
             return
@@ -272,6 +621,19 @@ def make_handler(miniapp):
                     payload = miniapp.state(user_id, chat_id, tg_user)
                 self.send_json(payload)
                 return
+            if parsed.path == "/api/admin/overview":
+                user_id = self.user_id(query)
+                if user_id is None:
+                    self.send_json({"error": "unauthorized"}, 401)
+                    return
+                tg_user = miniapp.tg_user_from_headers(self.headers)
+                if not miniapp.is_admin(user_id, tg_user):
+                    self.send_json({"error": "forbidden", "message": "Доступ только для администратора"}, 403)
+                    return
+                with miniapp.lock:
+                    payload = miniapp.admin_overview()
+                self.send_json(payload)
+                return
             if parsed.path == "/api/photo":
                 user_id = self.user_id(query)
                 if user_id is None:
@@ -304,13 +666,15 @@ def make_handler(miniapp):
 
         def do_POST(self):
             parsed = urllib.parse.urlparse(self.path)
-            if parsed.path not in ("/api/mark", "/api/mode"):
+            allowed = ("/api/mark", "/api/mode", "/api/settings", "/api/leave", "/api/admin/action")
+            if parsed.path not in allowed:
                 self.send_json({"error": "not found"}, 404)
                 return
             user_id = self.user_id(urllib.parse.parse_qs(parsed.query))
             if user_id is None:
                 self.send_json({"error": "unauthorized"}, 401)
                 return
+            tg_user = miniapp.tg_user_from_headers(self.headers)
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 payload = json.loads(self.rfile.read(length) or b"{}")
@@ -319,12 +683,21 @@ def make_handler(miniapp):
                 return
             try:
                 with miniapp.lock:
+                    if parsed.path == "/api/admin/action":
+                        if not miniapp.is_admin(user_id, tg_user):
+                            self.send_json(
+                                {"error": "forbidden", "message": "Доступ только для администратора"}, 403
+                            )
+                            return
+                        result = miniapp.admin_action(payload)
+                        self.send_json(result)
+                        return
                     if parsed.path == "/api/mode":
-                        state = miniapp.set_mode(
-                            user_id,
-                            payload.get("habits"),
-                            payload.get("chat_id"),
-                        )
+                        state = miniapp.set_mode(user_id, payload.get("habits"), payload.get("chat_id"))
+                    elif parsed.path == "/api/settings":
+                        state = miniapp.update_settings(user_id, payload, tg_user)
+                    elif parsed.path == "/api/leave":
+                        state = miniapp.leave_chat(user_id, payload.get("chat_id"), tg_user)
                     else:
                         state = miniapp.mark(
                             user_id,
@@ -339,8 +712,8 @@ def make_handler(miniapp):
             except PermissionError:
                 self.send_json({"error": "not in game"}, 403)
                 return
-            except ValueError as error:
-                self.send_json({"error": str(error)}, 400)
+            except (ValueError, KeyError) as error:
+                self.send_json({"error": str(error), "message": str(error)}, 400)
                 return
             self.send_json(state)
 

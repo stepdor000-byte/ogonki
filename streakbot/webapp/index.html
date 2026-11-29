@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#07070b">
+<meta name="theme-color" content="#050507">
 <title>ЖирмаксDiscipline</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="stylesheet" href="style.css">
@@ -14,7 +14,7 @@
 <div class="splash" id="splash">
   <img class="splash-logo" src="logo.svg" alt="">
   <div class="splash-name"><span class="brand-a">Жирмакс</span><span class="brand-b">Discipline</span></div>
-  <div class="splash-tag">дисциплина · стрики · чат</div>
+  <div class="splash-tag">дисциплина · огоньки · чат</div>
   <div class="splash-bar"><i></i></div>
 </div>
 
@@ -40,6 +40,7 @@
 
 <main class="screens" id="screens">
 
+  <!-- ========== ЛИДЕРБОРД ========== -->
   <section class="screen" data-screen="board">
     <header class="screen-head">
       <h1>Лидерборд</h1>
@@ -48,15 +49,15 @@
     <div class="tabs" id="tabs"></div>
     <div id="boards">
       <div class="card">
-        <div class="row between">
-          <h2>🥑 Правильное питание</h2>
+        <div class="row between card-head">
+          <h2><span class="h2-ico">🥑</span>Правильное питание</h2>
           <span class="chip" id="chat-name">—</span>
         </div>
         <ol class="board" id="board-pp"></ol>
       </div>
       <div class="card">
-        <div class="row between">
-          <h2>🫧 Без мата</h2>
+        <div class="row between card-head">
+          <h2><span class="h2-ico">🫧</span>Без мата</h2>
           <span class="chip" id="chat-name-mat">—</span>
         </div>
         <ol class="board" id="board-mat"></ol>
@@ -64,6 +65,7 @@
     </div>
   </section>
 
+  <!-- ========== ЧАТЫ ========== -->
   <section class="screen" data-screen="chats">
     <header class="screen-head">
       <h1>Мои чаты</h1>
@@ -71,41 +73,42 @@
     </header>
     <div class="chat-list" id="chats"></div>
     <div class="card">
-      <h2>👥 Кто в игре</h2>
+      <div class="row between card-head">
+        <h2><span class="h2-ico">👥</span>Кто в игре</h2>
+      </div>
       <div class="people" id="people"></div>
     </div>
   </section>
 
+  <!-- ========== ПРОФИЛЬ И НАСТРОЙКИ ========== -->
   <section class="screen" data-screen="profile">
-    <header class="profile-head">
-      <div class="avatar" id="avatar">
-        <span id="avatar-initials">🔥</span>
-        <img id="avatar-photo" alt="">
-      </div>
-      <h1 id="profile-name">…</h1>
-      <p class="username" id="profile-username">&nbsp;</p>
-      <div class="chips">
-        <span class="chip" id="profile-date">сегодня</span>
-        <span class="chip chip-fire" id="profile-total">0 огней</span>
-      </div>
-    </header>
-
-    <div class="card hero">
-      <div class="ring" id="ring">
-        <div class="ring-in">
-          <b id="total">0</b>
+    <header class="profile-banner card">
+      <div class="profile-top">
+        <div class="avatar" id="avatar">
+          <span id="avatar-initials">Ж</span>
+          <img id="avatar-photo" alt="">
+        </div>
+        <div class="profile-id">
+          <h1 id="profile-name">…</h1>
+          <p class="username" id="profile-username">&nbsp;</p>
+          <div class="chips">
+            <span class="chip" id="profile-date">сегодня</span>
+            <span class="chip chip-fire" id="profile-total">🔥 0</span>
+          </div>
         </div>
       </div>
-      <p class="hero-sub" id="hint">Отметь, что выполнено сегодня</p>
-    </div>
+      <div class="profile-summary">
+        <div class="summary-main">
+          <span class="summary-label">активных огоньков</span>
+          <b class="summary-num" id="total">0</b>
+        </div>
+        <p class="hero-sub" id="hint">Отметь, что выполнено сегодня</p>
+      </div>
+      <div class="week-strip" id="week-strip" aria-label="Последние 7 дней"></div>
+    </header>
 
+    <div class="section-label">Мои огоньки сегодня</div>
     <div class="habits" id="habits"></div>
-
-    <div class="mode-bar" id="mode-bar" role="group" aria-label="Режим привычек">
-      <button type="button" class="mode-btn" data-mode="mat,pp">✦ Оба</button>
-      <button type="button" class="mode-btn" data-mode="mat">🫧 Только маты</button>
-      <button type="button" class="mode-btn" data-mode="pp">🥑 Только ПП</button>
-    </div>
 
     <div class="card stats">
       <div class="stat"><b id="stat-best">0</b><span>лучший стрик</span></div>
@@ -114,12 +117,233 @@
     </div>
 
     <div class="card">
-      <h2>Достижения</h2>
+      <div class="row between card-head">
+        <h2><span class="h2-ico">🏆</span>Достижения</h2>
+      </div>
       <div class="ach" id="achievements"></div>
+    </div>
+
+    <!-- ===== ВСЕ НАСТРОЙКИ В МИНИ-АППЕ ===== -->
+    <div class="card settings-card" id="settings-card">
+      <div class="row between card-head">
+        <h2><span class="h2-ico">⚙️</span>Настройки</h2>
+      </div>
+
+      <div class="setting-group">
+        <div class="setting-title">Какие привычки считать</div>
+        <div class="setting-desc">В вечернем опросе и лидерборде будут только выбранные разделы</div>
+        <div class="mode-bar" id="mode-bar" role="group" aria-label="Режим привычек">
+          <button type="button" class="mode-btn" data-mode="mat,pp">✦ Оба</button>
+          <button type="button" class="mode-btn" data-mode="mat">🫧 Маты</button>
+          <button type="button" class="mode-btn" data-mode="pp">🥑 ПП</button>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div>
+          <div class="setting-title">Вечерний опрос в личке</div>
+          <div class="setting-desc">Бот присылает кнопки для отметки дня и напоминания</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="set-dm" checked>
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div id="chat-settings-box" hidden>
+        <div class="setting-divider">Настройки чата · <span id="set-chat-label">—</span></div>
+
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">Авто-контроль мата</div>
+            <div class="setting-desc">Огонёк «Без мата» сгорает при мате в чате</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="set-mat-watch" checked>
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-grid">
+          <label class="field">
+            <span>Опрос в личке</span>
+            <select id="set-ask-hour"></select>
+          </label>
+          <label class="field">
+            <span>Лидерборд в чате</span>
+            <select id="set-report-hour"></select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Часовой пояс чата</span>
+          <select id="set-timezone">
+            <option value="Europe/Moscow">Москва (UTC+3)</option>
+            <option value="Europe/Kaliningrad">Калининград (UTC+2)</option>
+            <option value="Europe/Kyiv">Киев (UTC+2/+3)</option>
+            <option value="Europe/Minsk">Минск (UTC+3)</option>
+            <option value="Asia/Yekaterinburg">Екатеринбург (UTC+5)</option>
+            <option value="Asia/Almaty">Алматы (UTC+5)</option>
+            <option value="Asia/Novosibirsk">Новосибирск (UTC+7)</option>
+            <option value="Asia/Vladivostok">Владивосток (UTC+10)</option>
+            <option value="UTC">UTC (0)</option>
+          </select>
+        </label>
+
+        <div class="setting-actions">
+          <button type="button" class="btn-secondary" id="btn-replay-tour">Пройти обучение заново</button>
+          <button type="button" class="btn-danger-ghost" id="btn-leave-chat">Выйти из чата</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== АДМИН-ПАНЕЛЬ (ТОЛЬКО ДЛЯ АДМИНА) ========== -->
+  <section class="screen" data-screen="admin">
+    <header class="screen-head">
+      <h1>Админ-панель</h1>
+      <p class="sub">База людей, групп, огоньков и рассылок</p>
+    </header>
+
+    <div class="seg-tabs" id="admin-tabs" role="tablist">
+      <button type="button" class="seg-btn is-active" data-admtab="overview">Обзор</button>
+      <button type="button" class="seg-btn" data-admtab="users">Люди</button>
+      <button type="button" class="seg-btn" data-admtab="groups">Группы</button>
+      <button type="button" class="seg-btn" data-admtab="emojis">Эмодзи</button>
+    </div>
+
+    <!-- Подвкладка: Обзор -->
+    <div class="adm-pane is-active" data-admpane="overview">
+      <div class="adm-stats">
+        <div class="stat"><b id="adm-st-users">0</b><span>людей в БД</span></div>
+        <div class="stat"><b id="adm-st-chats">0</b><span>групп</span></div>
+        <div class="stat"><b id="adm-st-streaks">0</b><span>огоньков горит</span></div>
+        <div class="stat"><b id="adm-st-emojis">0</b><span>прем-эмодзи</span></div>
+      </div>
+
+      <div class="card">
+        <div class="row between card-head">
+          <h2><span class="h2-ico">⚡</span>Быстрые действия</h2>
+        </div>
+        <div class="adm-btn-grid">
+          <button type="button" class="btn-primary" id="adm-refresh-pins">Обновить лидерборды</button>
+          <button type="button" class="btn-secondary" id="adm-ask-all">Разослать опрос</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row between card-head">
+          <h2><span class="h2-ico">📢</span>Объявление в группы</h2>
+        </div>
+        <label class="field">
+          <span>Куда отправить</span>
+          <select id="adm-bc-target">
+            <option value="">Во все подключённые группы</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Текст объявления</span>
+          <textarea id="adm-bc-text" rows="3" placeholder="Напиши текст для участниц…"></textarea>
+        </label>
+        <button type="button" class="btn-primary full" id="adm-bc-send">Отправить объявление</button>
+      </div>
+    </div>
+
+    <!-- Подвкладка: База людей -->
+    <div class="adm-pane" data-admpane="users">
+      <div class="search-box">
+        <input type="search" id="adm-user-search" placeholder="Поиск по имени, @username или ID…" autocomplete="off">
+      </div>
+      <div class="adm-list" id="adm-users-list"></div>
+    </div>
+
+    <!-- Подвкладка: База групп -->
+    <div class="adm-pane" data-admpane="groups">
+      <div class="adm-list" id="adm-groups-list"></div>
+    </div>
+
+    <!-- Подвкладка: Премиум-эмодзи -->
+    <div class="adm-pane" data-admpane="emojis">
+      <div class="card">
+        <p class="setting-desc" style="margin:0 0 12px">
+          Вставь числовой <code>custom_emoji_id</code> в нужный слот или отправь сам премиум-эмодзи боту через <code>/admin</code>.
+        </p>
+        <div class="adm-emoji-list" id="adm-emojis-list"></div>
+        <button type="button" class="btn-danger-ghost full" id="adm-reset-emojis" style="margin-top:12px">Сбросить все на обычные</button>
+      </div>
     </div>
   </section>
 
 </main>
+
+<!-- Модалка редактирования игрока в админке -->
+<div class="sheet-backdrop" id="adm-sheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-handle"></div>
+    <div class="row between sheet-head">
+      <div>
+        <h2 id="sheet-title">Игрок</h2>
+        <p class="sub" id="sheet-sub">ID · @username</p>
+      </div>
+      <button type="button" class="sheet-close" id="sheet-close" aria-label="Закрыть">✕</button>
+    </div>
+
+    <div class="sheet-body" id="sheet-body">
+      <div class="sheet-block">
+        <div class="row between">
+          <span class="setting-title">🥑 Правильное питание</span>
+          <button type="button" class="mini-danger" data-sheet-clear="pp">Удалить</button>
+        </div>
+        <div class="stepper">
+          <button type="button" class="step-btn" data-step="pp:-1">−</button>
+          <input type="number" id="sheet-pp-days" min="0" max="3650" value="0">
+          <button type="button" class="step-btn" data-step="pp:1">+</button>
+          <button type="button" class="btn-primary sm" data-sheet-save="pp">Поставить</button>
+        </div>
+      </div>
+
+      <div class="sheet-block">
+        <div class="row between">
+          <span class="setting-title">🫧 Без мата</span>
+          <button type="button" class="mini-danger" data-sheet-clear="mat">Удалить</button>
+        </div>
+        <div class="stepper">
+          <button type="button" class="step-btn" data-step="mat:-1">−</button>
+          <input type="number" id="sheet-mat-days" min="0" max="3650" value="0">
+          <button type="button" class="step-btn" data-step="mat:1">+</button>
+          <button type="button" class="btn-primary sm" data-sheet-save="mat">Поставить</button>
+        </div>
+      </div>
+
+      <div class="sheet-block">
+        <div class="setting-title" style="margin-bottom:8px">Режим привычек игрока</div>
+        <div class="mode-bar" id="sheet-mode-bar">
+          <button type="button" class="mode-btn" data-sheet-mode="mat,pp">✦ Оба</button>
+          <button type="button" class="mode-btn" data-sheet-mode="mat">🫧 Маты</button>
+          <button type="button" class="mode-btn" data-sheet-mode="pp">🥑 ПП</button>
+        </div>
+      </div>
+
+      <div class="setting-row sheet-row">
+        <div>
+          <div class="setting-title">Блок за мат сегодня</div>
+          <div class="setting-desc">Запретить отмечать «Без мата» до завтра</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="sheet-mat-block">
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="sheet-block" id="sheet-chats-box">
+        <div class="setting-title" style="margin-bottom:8px">Состоит в группах</div>
+        <div class="sheet-chats" id="sheet-chats"></div>
+      </div>
+
+      <button type="button" class="btn-danger full" id="sheet-clear-all">Сбросить все огоньки игрока</button>
+    </div>
+  </div>
+</div>
 
 <nav class="dock" id="dock">
   <span class="dock-pill" id="dock-pill" aria-hidden="true"></span>
@@ -134,6 +358,10 @@
   <button class="dock-btn" data-view="profile">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>
     <span>Профиль</span>
+  </button>
+  <button class="dock-btn" data-view="admin" id="dock-admin" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z"/><path d="M9.5 12.2l1.8 1.8 3.6-3.8"/></svg>
+    <span>Админ</span>
   </button>
 </nav>
 

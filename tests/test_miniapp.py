@@ -93,6 +93,100 @@ def test_mode_from_miniapp_updates_active_habits(app):
     assert me["active_habits"] == ["mat"]
 
 
+def test_settings_and_week_in_miniapp(app):
+    state = app.state(7)
+    assert len(state["week"]) == 7
+    assert state["chats"][0]["mat_watch"] is True
+
+    updated = app.update_settings(
+        7,
+        {
+            "dm": False,
+            "habits": ["pp"],
+            "chat_id": CHAT,
+            "ask_hour": 21,
+            "report_hour": "off",
+            "mat_watch": False,
+            "timezone": "Asia/Almaty",
+        },
+    )
+    assert updated["user"]["dm"] is False
+    assert updated["active_habits"] == ["pp"]
+    chat = updated["chats"][0]
+    assert chat["ask_hour"] == 21
+    assert chat["report_hour"] is None
+    assert chat["mat_watch"] is False
+    assert chat["timezone"] == "Asia/Almaty"
+
+
+def test_admin_miniapp_endpoints_enforce_auth_and_mutate_db():
+    store = Storage(":memory:")
+    store.ensure_chat(CHAT, "Подруги", is_group=True)
+    store.join(CHAT, 7, "Вера")
+    store.join(CHAT, 100, "Босс", "fishingsol")
+    service = Service(store)
+    mini = MiniApp(store, service, token=TOKEN, admin_ids={100}, admin_usernames={"fishingsol"})
+
+    server = __import__("http.server", fromlist=["ThreadingHTTPServer"]).ThreadingHTTPServer(
+        ("127.0.0.1", 0), make_handler(mini)
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        # Обычный пользователь получает 403
+        req = urllib.request.Request(host + "/api/admin/overview", headers={"X-Init-Data": init_data(7)})
+        with pytest.raises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(req, timeout=5)
+        assert err.value.code == 403
+
+        # Админ получает полную базу людей и групп
+        req = urllib.request.Request(host + "/api/admin/overview", headers={"X-Init-Data": init_data(100)})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            overview = json.loads(resp.read().decode())
+        assert overview["stats"]["users"] == 2
+        assert overview["stats"]["chats"] == 1
+        assert overview["chats"][0]["title"] == "Подруги"
+
+        # Админ ставит Вере 7 дней ПП через POST /api/admin/action
+        body = json.dumps({"action": "set_streak", "user_id": 7, "habit": "pp", "days": 7}).encode()
+        req = urllib.request.Request(
+            host + "/api/admin/action",
+            data=body,
+            headers={"X-Init-Data": init_data(100), "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            res = json.loads(resp.read().decode())
+        assert res["ok"] is True
+        vera = next(u for u in res["overview"]["users"] if u["user_id"] == 7)
+        assert vera["habits"]["pp"]["streak"] == 7
+
+        # Админ удаляет огонёк ПП
+        body = json.dumps({"action": "clear_streak", "user_id": 7, "habit": "pp"}).encode()
+        req = urllib.request.Request(
+            host + "/api/admin/action",
+            data=body,
+            headers={"X-Init-Data": init_data(100), "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            res = json.loads(resp.read().decode())
+        vera = next(u for u in res["overview"]["users"] if u["user_id"] == 7)
+        assert vera["habits"]["pp"]["streak"] == 0
+
+        # Админ кикает Веру из группы
+        body = json.dumps({"action": "kick", "user_id": 7, "chat_id": CHAT}).encode()
+        req = urllib.request.Request(
+            host + "/api/admin/action",
+            data=body,
+            headers={"X-Init-Data": init_data(100), "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            res = json.loads(resp.read().decode())
+        assert res["overview"]["chats"][0]["members_count"] == 1
+    finally:
+        server.shutdown()
+
+
 def test_mark_rejects_other_day(app):
     with pytest.raises(ValueError):
         app.mark(7, "mat", 1, CHAT, "2020-01-01")
