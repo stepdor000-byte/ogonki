@@ -2,7 +2,7 @@ import os
 import sys
 import time
 
-from .handlers import BotApp
+from .handlers import BotApp, resolve_webapp_url
 from .service import Service
 from .storage import Storage
 from .telegram import ApiError, Bot
@@ -21,7 +21,7 @@ def main():
     bot = Bot(token, api=os.environ.get("TELEGRAM_API", "https://api.telegram.org"))
     service = Service(store, timezone=os.environ.get("BOT_TZ", "Europe/Moscow"))
     app = BotApp(
-        store, bot, service=service, webapp_url=os.environ.get("WEBAPP_URL", "").strip()
+        store, bot, service=service, webapp_url=resolve_webapp_url()
     )
 
     me = bot.get_me()

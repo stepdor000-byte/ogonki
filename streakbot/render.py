@@ -7,7 +7,7 @@ HABIT_NAME = {"mat": "маты", "pp": "пп"}
 HABIT_TITLE = {"mat": "без мата", "pp": "правильное питание"}
 
 BRAND = "ЖирмаксDiscipline"
-REACTIONS = ("🔥", "❤️", "👍", "💯", "⚡", "🎉", "🌟")
+REACTIONS = ("🔥", "❤️", "👍", "💯", "⚡", "🎉", "🤩")
 
 MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 FIRE = "🔥"
@@ -153,7 +153,7 @@ def dm_keyboard(day, webapp_url=None, states=None):
     rows = [
         [
             {
-                "text": "🔥 Всё закрыли",
+                "text": "✅ Всё выполнено",
                 "callback_data": f"d:all:{day}",
                 "style": "success",
             }
@@ -162,7 +162,7 @@ def dm_keyboard(day, webapp_url=None, states=None):
         [habit_row("pp", "Правильное питание")],
         [
             {
-                "text": "💤 Сегодня мимо",
+                "text": "❌ Ничего не выполнено",
                 "callback_data": f"d:none:{day}",
                 "style": "danger",
             }

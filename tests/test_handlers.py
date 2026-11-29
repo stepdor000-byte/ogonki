@@ -2,9 +2,10 @@ from datetime import datetime
 
 import pytest
 
-from streakbot.handlers import BotApp
+from streakbot.handlers import BotApp, resolve_webapp_url
 from streakbot.service import Service
 from streakbot.storage import Storage
+from streakbot.telegram import Bot
 
 CHAT = {"id": -1001, "type": "supergroup", "title": "Друзья"}
 OTHER = {"id": -1002, "type": "supergroup", "title": "Класс"}
@@ -110,7 +111,8 @@ def test_join_announces_and_posts_leaderboard(env):
     board = bot.sent[-1]
     assert "ЛИДЕРБОРД" in board["text"]
     buttons = [btn for row in board["keyboard"]["inline_keyboard"] for btn in row]
-    assert [btn["web_app"]["url"] for btn in buttons][0].startswith("https://app.example/")
+    assert buttons[0]["url"] == "https://t.me/test_bot?start=app"
+    assert not any("web_app" in btn for btn in buttons)
     assert not any(btn.get("callback_data", "").startswith("t:") for btn in buttons)
 
 
@@ -410,3 +412,56 @@ def test_streak_lost_message_once(env):
     assert len(lost) == 1
     app.tick_losses(chat)
     assert len([item for item in bot.sent if item["chat_id"] == 7 and "огонёк сгорел" in item["text"]]) == 1
+
+
+def test_reminder_fires_when_poll_misses_exact_minute(env):
+    store, bot, app, clock = env
+    app.handle(message(7, "/join"))
+    app.handle(private(7, "/start"))
+    app.handle(message(7, "/asktime 20"))
+    chat = store.chats()[0]
+    clock.hour, clock.minute = 20, 47
+    app.tick_reminders(chat)
+    reminders = [item for item in bot.sent if item["chat_id"] == 7 and "не отметилась" in item["text"]]
+    assert len(reminders) == 1
+    clock.minute = 48
+    app.tick_reminders(chat)
+    assert len([item for item in bot.sent if item["chat_id"] == 7 and "не отметилась" in item["text"]]) == 1
+
+
+def test_help_button_uses_web_app_in_dm_and_url_in_group(env):
+    store, bot, app, _ = env
+    app.handle(private(7, "/start"))
+    dm_buttons = [btn for row in bot.sent[-1]["keyboard"]["inline_keyboard"] for btn in row]
+    assert any(btn.get("web_app", {}).get("url", "").startswith("https://app.example/") for btn in dm_buttons)
+
+    app.handle(message(7, "/help"))
+    group_buttons = [btn for row in bot.sent[-1]["keyboard"]["inline_keyboard"] for btn in row]
+    assert not any("web_app" in btn for btn in group_buttons)
+    assert any(btn.get("url") == "https://t.me/test_bot?start=app" for btn in group_buttons)
+
+
+def test_resolve_webapp_url_falls_back_to_railway_domain():
+    assert resolve_webapp_url({"WEBAPP_URL": "https://custom.example"}) == "https://custom.example"
+    assert resolve_webapp_url({"RAILWAY_PUBLIC_DOMAIN": "ogonki-production.up.railway.app"}) == (
+        "https://ogonki-production.up.railway.app"
+    )
+    assert resolve_webapp_url({}) == ""
+
+
+def test_set_reaction_sends_valid_telegram_payload():
+    calls = []
+    bot = Bot("123:token")
+    bot.call = lambda method, params=None, timeout=None: calls.append((method, params))
+    bot.set_reaction(7, 42, "🔥")
+    assert calls == [
+        (
+            "setMessageReaction",
+            {
+                "chat_id": 7,
+                "message_id": 42,
+                "reaction": [{"type": "emoji", "emoji": "🔥"}],
+                "is_big": True,
+            },
+        )
+    ]

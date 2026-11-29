@@ -1,3 +1,4 @@
+import os
 import re
 from datetime import datetime, timedelta
 
@@ -7,6 +8,19 @@ from .render import esc
 from .service import Service, local_now
 from .storage import LockedCheck
 from .telegram import ApiError
+
+
+def resolve_webapp_url(env=None):
+    source = os.environ if env is None else env
+    direct = (source.get("WEBAPP_URL") or "").strip()
+    if direct:
+        return direct
+    domain = (source.get("RAILWAY_PUBLIC_DOMAIN") or "").strip()
+    if not domain:
+        return ""
+    if domain.startswith(("http://", "https://")):
+        return domain
+    return f"https://{domain}"
 
 MAT_RE = re.compile(
     r"(бля|хуй|хуя|хуё|хуе|пизд|ебат|ебал|ебан|ебёт|ебет|ёбат|ёбал|ёбан|заеб|заёб|"
@@ -141,16 +155,9 @@ class BotApp:
 
     def send_help(self, chat, is_private):
         rows = []
-        if self.webapp_url:
-            rows.append(
-                [
-                    {
-                        "text": "📊 Открыть приложение",
-                        "web_app": {"url": self.app_url(chat_field(chat, "chat_id"))},
-                        "style": "primary",
-                    }
-                ]
-            )
+        app_btn = self.app_button(chat_field(chat, "chat_id"), is_private, "📊 Открыть приложение")
+        if app_btn:
+            rows.append([app_btn])
         invite = self.invite_url()
         if invite:
             rows.append([{"text": "👥 Добавить в чат", "url": invite, "style": "success"}])
@@ -160,14 +167,36 @@ class BotApp:
             text += "\n\n<i>Пока ты не в игре: добавь бота в чат друзей и напиши там /join.</i>"
         self.bot.send_message(chat["chat_id"], text, keyboard=keyboard)
 
-    def invite_url(self):
-        if getattr(self, "_invite", None) is None:
+    def bot_username(self):
+        if getattr(self, "_username", None) is None:
             try:
-                me = self.bot.get_me()
-                self._invite = f"https://t.me/{me.get('username')}?startgroup=true"
+                me = self.bot.get_me() if self.bot else {}
+                self._username = (me.get("username") or "").strip()
             except ApiError:
-                self._invite = ""
-        return self._invite
+                self._username = ""
+        return self._username
+
+    def invite_url(self):
+        username = self.bot_username()
+        return f"https://t.me/{username}?startgroup=true" if username else ""
+
+    def app_button(self, chat_id, is_private, text="📊 Открыть приложение"):
+        if is_private:
+            if not self.webapp_url:
+                return None
+            return {
+                "text": text,
+                "web_app": {"url": self.app_url(chat_id)},
+                "style": "primary",
+            }
+        username = self.bot_username()
+        if not username:
+            return None
+        return {
+            "text": text,
+            "url": f"https://t.me/{username}?start=app",
+            "style": "primary",
+        }
 
     def cmd_join(self, chat, sender, arg, is_private):
         if is_private:
@@ -321,13 +350,8 @@ class BotApp:
         text = render.leaderboard_text(
             profiles, day, chat["title"], updated_at=updated, ask_hour=chat["ask_hour"]
         )
-        keyboard = None
-        if self.webapp_url:
-            keyboard = {
-                "inline_keyboard": [
-                    [{"text": "📊 Мои стрики и лидерборд", "web_app": {"url": self.app_url(chat_id)}}]
-                ]
-            }
+        btn = self.app_button(chat_id, is_private=False, text="📊 Мои стрики и лидерборд")
+        keyboard = {"inline_keyboard": [[btn]]} if btn else None
         return text, keyboard
 
     def post_board(self, chat_id, day=None):
@@ -526,7 +550,7 @@ class BotApp:
             ("second", base + 120),
             ("last", base + 210),
         )
-        stage = next((name for name, at in stages if minutes == at % 1440), None)
+        stage = next((name for name, at in stages if 0 <= (minutes - at % 1440) % 1440 < 15), None)
         if stage is None:
             return
         day = logic.day_str(local.date())

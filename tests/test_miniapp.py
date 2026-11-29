@@ -74,6 +74,18 @@ def test_mark_from_miniapp_updates_streak(app):
     assert payload["habits"]["mat"]["status"] == 0
 
 
+def test_mark_from_miniapp_refreshes_all_user_chats():
+    store = Storage(":memory:")
+    store.ensure_chat(-1001, "Чат 1", is_group=True)
+    store.ensure_chat(-1002, "Чат 2", is_group=True)
+    store.join(-1001, 7, "Аня")
+    store.join(-1002, 7, "Аня")
+    refreshed = []
+    miniapp = MiniApp(store, Service(store), token=TOKEN, pinner=refreshed.append)
+    miniapp.mark(7, "pp", 1, -1001)
+    assert refreshed and set(refreshed[-1]) == {-1001, -1002}
+
+
 def test_mark_rejects_other_day(app):
     with pytest.raises(ValueError):
         app.mark(7, "mat", 1, CHAT, "2020-01-01")

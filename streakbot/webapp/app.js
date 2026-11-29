@@ -163,11 +163,15 @@ function setView(next, silent) {
   el("dock-pill").style.transform = `translateX(${index * 100}%)`;
   if (!silent) buzz("light");
   try {
-    history.replaceState(null, "", `?view=${next}`);
+    const nextUrl = new URL(location.href);
+    nextUrl.searchParams.set("view", next);
+    history.replaceState(null, "", nextUrl);
   } catch (error) {
     /* file:// */
   }
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  const screens = el("screens");
+  if (screens) screens.scrollTo({ top: 0, behavior: silent ? "auto" : "smooth" });
+  window.scrollTo({ top: 0, behavior: silent ? "auto" : "smooth" });
 }
 
 /* ---------- отрисовка ---------- */
@@ -252,7 +256,7 @@ function renderProfile(data) {
     ? "Тебя пока нет в игре — напиши /join в чате с друзьями"
     : data.total >= 1
       ? `до цели ${nextMilestone(data.total)} подряд · ${chat.title}`
-      : "Отметь, что закрыл сегодня";
+      : "Отметь, что выполнено сегодня";
 
   const habits = Object.keys(HABITS);
   el("habits").innerHTML = habits
@@ -293,7 +297,8 @@ function renderBoard(data) {
 
 function renderChats(data) {
   const chat = activeChat(data);
-  el("chats-sub").textContent = `${(data.chats || []).length} ${(data.chats || []).length === 1 ? "чат" : "чата"} · ${data.date ? shortDay(data.date) : ""}`;
+  const count = (data.chats || []).length;
+  el("chats-sub").textContent = `${count} ${plural(count, "чат", "чата", "чатов")} · ${data.date ? shortDay(data.date) : ""}`;
   el("chats").innerHTML = (data.chats || []).length
     ? data.chats.map((item, index) => chatItem(item, chat ? chat.chat_id : null, index)).join("")
     : '<div class="card"><p class="sub">Пока пусто — добавь бота в чат друзей и напиши /join.</p></div>';
@@ -332,14 +337,17 @@ const TOUR_KEY = "jmd_tour_v1";
 
 const TOUR_STEPS = [
   {
+    view: "board",
     sel: '.dock [data-view="board"]',
     text: "Внизу — три вкладки: лидерборд чата, твои чаты и профиль. Переключайся в один тап.",
   },
   {
+    view: "profile",
     sel: ".habit",
     text: "Это твои привычки. Нажми на карточку — день засчитан, огонёк растёт. Нажми ещё раз, чтобы снять.",
   },
   {
+    view: "profile",
     sel: '.dock [data-view="profile"]',
     text: "В профиле — текущий стрик, рекорд и достижения. Открывай, когда хочется посмотреть, как растёшь.",
   },
@@ -347,8 +355,11 @@ const TOUR_STEPS = [
 
 let tourStep = 0;
 let tourClosed = false;
+let tourScheduled = false;
+let tourStartView = null;
 
 function maybeStartTour() {
+  if (tourClosed || tourScheduled) return;
   let seen = null;
   try {
     seen = localStorage.getItem(TOUR_KEY);
@@ -356,19 +367,22 @@ function maybeStartTour() {
     return;
   }
   if (seen) return;
+  tourScheduled = true;
   setTimeout(() => {
     if (tourClosed) return;
+    tourStartView = view;
     tourStep = 0;
     el("tour").hidden = false;
     showTourStep();
   }, 900);
 }
 
-function showTourStep() {
+function positionTourStep() {
   const step = TOUR_STEPS[tourStep];
   const target = step && document.querySelector(step.sel);
   if (!step || !target) return finishTour();
   const rect = target.getBoundingClientRect();
+  if (!rect.width || !rect.height) return finishTour();
   const pad = 6;
   const hole = el("tour-hole");
   hole.style.top = `${Math.max(4, rect.top - pad)}px`;
@@ -376,24 +390,49 @@ function showTourStep() {
   hole.style.width = `${Math.min(window.innerWidth - 8, rect.width + pad * 2)}px`;
   hole.style.height = `${Math.min(window.innerHeight - 8, rect.height + pad * 2)}px`;
 
-  const card = el("tour-card");
-  const below = rect.top + rect.height / 2 < window.innerHeight / 2;
-  card.style.top = below ? `${rect.bottom + 18}px` : `${Math.max(16, rect.top - 168)}px`;
-
   el("tour-count").textContent = `${tourStep + 1} / ${TOUR_STEPS.length}`;
   el("tour-text").textContent = step.text;
   el("tour-next").textContent = tourStep === TOUR_STEPS.length - 1 ? "Понятно" : "Далее";
+
+  const card = el("tour-card");
+  const cardH = card.offsetHeight || 156;
+  const below = rect.top + rect.height / 2 < window.innerHeight / 2;
+  const rawTop = below ? rect.bottom + 18 : rect.top - cardH - 18;
+  const clamped = Math.max(12, Math.min(window.innerHeight - cardH - 12, rawTop));
+  card.style.top = `${clamped}px`;
+}
+
+function showTourStep() {
+  const step = TOUR_STEPS[tourStep];
+  if (!step) return finishTour();
+  if (step.view && view !== step.view) {
+    setView(step.view, true);
+  }
+  requestAnimationFrame(() => {
+    const target = document.querySelector(step.sel);
+    if (target && target.scrollIntoView) {
+      target.scrollIntoView({ block: "center", behavior: "auto" });
+    }
+    requestAnimationFrame(positionTourStep);
+  });
 }
 
 function finishTour() {
   tourClosed = true;
   el("tour").hidden = true;
+  if (tourStartView && view !== tourStartView) {
+    setView(tourStartView, true);
+  }
   try {
     localStorage.setItem(TOUR_KEY, "1");
   } catch (error) {
     /* приватный режим — просто не запоминаем */
   }
 }
+
+window.addEventListener("resize", () => {
+  if (!el("tour").hidden) positionTourStep();
+});
 
 el("tour-next").addEventListener("click", () => {
   tourStep += 1;

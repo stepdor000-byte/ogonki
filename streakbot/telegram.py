@@ -80,13 +80,14 @@ class Bot:
     def send_dice(self, chat_id, emoji="🎯"):
         return self.call("sendDice", {"chat_id": chat_id, "emoji": emoji})
 
-    def set_reaction(self, chat_id, message_id, emoji="🔥"):
+    def set_reaction(self, chat_id, message_id, emoji="🔥", big=True):
         return self.call(
             "setMessageReaction",
             {
                 "chat_id": chat_id,
                 "message_id": message_id,
-                "reaction_type": {"type": "emoji", "emoji": emoji},
+                "reaction": [{"type": "emoji", "emoji": emoji}],
+                "is_big": bool(big),
             },
         )
 
@@ -103,7 +104,8 @@ class Bot:
         with urllib.request.urlopen(f"{self.file_base}/{path}", timeout=self.timeout) as response:
             return response.read()
 
-    def pin_chat_message(self, chat_id, message_id, notify=False):        return self.call(
+    def pin_chat_message(self, chat_id, message_id, notify=False):
+        return self.call(
             "pinChatMessage",
             {
                 "chat_id": chat_id,

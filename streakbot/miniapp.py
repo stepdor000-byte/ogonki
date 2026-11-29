@@ -196,7 +196,7 @@ class MiniApp:
             raise ValueError("only today can be marked")
         self.store.set_status(user_id, habit, today, 1 if status else 0, "web", active["chat_id"])
         if self.pinner:
-            self.pinner([active["chat_id"]])
+            self.pinner([chat["chat_id"] for chat in chats])
         return self.state(user_id, active["chat_id"])
 
 

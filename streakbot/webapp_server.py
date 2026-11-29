@@ -1,7 +1,7 @@
 import os
 import sys
 
-from .handlers import BotApp
+from .handlers import BotApp, resolve_webapp_url
 from .miniapp import MiniApp, serve
 from .service import Service
 from .storage import Storage
@@ -13,7 +13,7 @@ def main():
     store = Storage(os.environ.get("STREAKS_DB", "streaks.db"))
     service = Service(store, timezone=os.environ.get("BOT_TZ", "Europe/Moscow"))
     bot = Bot(token) if token else None
-    app = BotApp(store, bot, service=service)
+    app = BotApp(store, bot, service=service, webapp_url=resolve_webapp_url())
     miniapp = MiniApp(
         store,
         service,
