@@ -36,6 +36,7 @@ def _is_optional_feature_error(error):
         for token in (
             "CUSTOM_EMOJI",
             "DOCUMENT_INVALID",
+            "ENTITY_TEXT_INVALID",
             "BUTTON_ICON",
             "ICON_CUSTOM_EMOJI",
             "EFFECT",

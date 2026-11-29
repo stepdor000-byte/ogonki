@@ -494,26 +494,30 @@ def test_set_reaction_sends_valid_telegram_payload():
 def test_send_message_falls_back_when_custom_emoji_rejected():
     from streakbot.telegram import ApiError
 
-    calls = []
-    bot = Bot("123:token")
+    for err_text in (
+        "Bad Request: BUTTON_ICON_CUSTOM_EMOJI_INVALID",
+        "Bad Request: ENTITY_TEXT_INVALID",
+    ):
+        calls = []
+        bot = Bot("123:token")
 
-    def fake_call(method, params=None, timeout=None):
-        calls.append((method, params))
-        if len(calls) == 1:
-            raise ApiError("sendMessage", "Bad Request: BUTTON_ICON_CUSTOM_EMOJI_INVALID", 400)
-        return {"message_id": 1}
+        def fake_call(method, params=None, timeout=None, _err=err_text, _calls=calls):
+            _calls.append((method, params))
+            if len(_calls) == 1:
+                raise ApiError("sendMessage", _err, 400)
+            return {"message_id": 1}
 
-    bot.call = fake_call
-    bot.send_message(
-        7,
-        '<tg-emoji emoji-id="123">🔥</tg-emoji> Привет',
-        keyboard={"inline_keyboard": [[{"text": "Go", "icon_custom_emoji_id": "123", "callback_data": "x"}]]},
-        effect_id="5104841245755180586",
-    )
-    assert len(calls) == 2
-    assert calls[1][1]["text"] == "🔥 Привет"
-    assert "icon_custom_emoji_id" not in calls[1][1]["reply_markup"]["inline_keyboard"][0][0]
-    assert "message_effect_id" not in calls[1][1]
+        bot.call = fake_call
+        bot.send_message(
+            7,
+            '<tg-emoji emoji-id="123">🔥</tg-emoji> Привет',
+            keyboard={"inline_keyboard": [[{"text": "Go", "icon_custom_emoji_id": "123", "callback_data": "x"}]]},
+            effect_id="5104841245755180586",
+        )
+        assert len(calls) == 2
+        assert calls[1][1]["text"] == "🔥 Привет"
+        assert "icon_custom_emoji_id" not in calls[1][1]["reply_markup"]["inline_keyboard"][0][0]
+        assert "message_effect_id" not in calls[1][1]
 
 
 def test_habit_mode_filters_dm_questions_and_mat_watch(env):
