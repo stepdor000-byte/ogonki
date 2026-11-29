@@ -488,6 +488,17 @@ class MiniApp:
             count = self._refresh_chats([int(cid)] if cid is not None else None)
             msg = f"Обновлено закрепов: {count}"
 
+        elif action == "pin_board":
+            if not self.bot_app:
+                raise ValueError("bot is not connected")
+            cid = int(payload["chat_id"])
+            _, pin_err = self.bot_app.create_pinned_board(cid)
+            msg = (
+                "Лидерборд отправлен (сделай бота админом чата, чтобы закрепить)"
+                if pin_err
+                else "Единый лидерборд создан и закреплён 📌"
+            )
+
         elif action == "ask_all":
             if not self.bot_app:
                 raise ValueError("bot is not connected")

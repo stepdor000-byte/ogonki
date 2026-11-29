@@ -331,7 +331,6 @@ function renderSettings(data, chat, activeHabits) {
   el("set-chat-label").textContent = chat.title;
   el("set-mat-watch").checked = Boolean(chat.mat_watch);
   el("set-ask-hour").innerHTML = hourOptionsHtml(chat.ask_hour);
-  el("set-report-hour").innerHTML = hourOptionsHtml(chat.report_hour);
   const tzSel = el("set-timezone");
   if (tzSel) {
     const hasTz = Array.from(tzSel.options).some((o) => o.value === chat.timezone);
@@ -561,17 +560,18 @@ function renderAdminGroups() {
               <span class="slider"></span>
             </label>
           </div>
-          <div class="setting-grid">
-            <label class="field">
-              <span>Опрос в личке</span>
-              <select data-adm-chat-ask="${c.chat_id}">${hourOptionsHtml(c.ask_hour)}</select>
-            </label>
-            <label class="field">
-              <span>Лидерборд</span>
-              <select data-adm-chat-rep="${c.chat_id}">${hourOptionsHtml(c.report_hour)}</select>
-            </label>
+          <label class="field" style="margin-top:8px">
+            <span>Время вечернего опроса в личке</span>
+            <select data-adm-chat-ask="${c.chat_id}">${hourOptionsHtml(c.ask_hour)}</select>
+          </label>
+          <div class="adm-btn-grid">
+            ${
+              c.has_pin
+                ? `<button type="button" class="btn-primary" data-adm-refresh-chat="${c.chat_id}">Обновить закреп</button>
+                   <button type="button" class="btn-secondary" data-adm-pin-chat="${c.chat_id}">Перезакрепить</button>`
+                : `<button type="button" class="btn-primary full" style="grid-column:1/-1" data-adm-pin-chat="${c.chat_id}">📌 Создать и закрепить лидерборд</button>`
+            }
           </div>
-          <button type="button" class="btn-secondary full" data-adm-refresh-chat="${c.chat_id}">Обновить лидерборд этого чата</button>
         </div>`;
     })
     .join("");
@@ -878,10 +878,17 @@ document.addEventListener("click", (event) => {
     return;
   }
 
-  // Админ: обновить конкретный чат
+  // Админ: обновить закреп конкретного чата
   const refChat = event.target.closest("[data-adm-refresh-chat]");
   if (refChat) {
     adminAct({ action: "refresh_pins", chat_id: Number(refChat.dataset.admRefreshChat) });
+    return;
+  }
+
+  // Админ: создать/перезакрепить единый лидерборд
+  const pinChat = event.target.closest("[data-adm-pin-chat]");
+  if (pinChat) {
+    adminAct({ action: "pin_board", chat_id: Number(pinChat.dataset.admPinChat) });
     return;
   }
 
@@ -904,9 +911,6 @@ el("set-mat-watch").addEventListener("change", (e) => {
 });
 el("set-ask-hour").addEventListener("change", (e) => {
   saveUserSettings({ ask_hour: e.target.value }, "Время опроса обновлено");
-});
-el("set-report-hour").addEventListener("change", (e) => {
-  saveUserSettings({ report_hour: e.target.value }, "Время лидерборда обновлено");
 });
 el("set-timezone").addEventListener("change", (e) => {
   saveUserSettings({ timezone: e.target.value }, "Часовой пояс обновлён");
@@ -966,11 +970,6 @@ document.addEventListener("change", (e) => {
   const askSel = e.target.closest("[data-adm-chat-ask]");
   if (askSel) {
     adminAct({ action: "update_chat", chat_id: Number(askSel.dataset.admChatAsk), ask_hour: askSel.value });
-    return;
-  }
-  const repSel = e.target.closest("[data-adm-chat-rep]");
-  if (repSel) {
-    adminAct({ action: "update_chat", chat_id: Number(repSel.dataset.admChatRep), report_hour: repSel.value });
     return;
   }
 });

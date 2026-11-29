@@ -167,7 +167,9 @@ def test_dm_mark_shows_card_in_chat_and_toggles(env):
 
     app.handle(dm_press(7, f"d:mat-:{DAY}"))
     assert store.streak_days(7, "mat") == set()
-    assert "не отмечено" in bot.edits[-1]["text"]
+    dm_edits = [e for e in bot.edits if e["chat_id"] == 7]
+    assert "не отмечено" in dm_edits[-1]["text"]
+    assert bot.edits[-1]["chat_id"] == CHAT["id"]
 
 
 def test_dm_answer_goes_only_to_private_chat(env):
@@ -269,17 +271,31 @@ def test_answer_for_another_day_is_rejected(env):
     assert store.streak_days(7, "mat") == set()
 
 
-def test_daily_board_posted_once(env):
+def test_daily_board_refreshes_single_pin_without_new_messages(env):
     store, bot, app, clock = env
     app.handle(message(7, "/join"))
+    pinned_id = store.chat(CHAT["id"])["pin_message_id"]
+    assert pinned_id is not None
+
+    # Второй участник вступает — новый лидерборд не шлётся, обновляется закреп
+    sent_before_second = len(bot.sent)
+    app.handle(message(8, "/join", "Аня"))
+    boards_after = [m for m in bot.sent[sent_before_second:] if "общий лидерборд" in m["text"]]
+    assert boards_after == []
+    assert any(e["message_id"] == pinned_id and "Аня" in e["text"] for e in bot.edits)
+
+    # В 20:00 tick_board тоже не шлёт новое сообщение, только обновляет закреп 1 раз
     store.update_chat(CHAT["id"], board_day=None)
+    sent_before_tick = len(bot.sent)
+    edits_before_tick = len(bot.edits)
     clock.hour = 19
     app.tick()
-    posted = len(bot.sent)
+    assert len(bot.edits) == edits_before_tick
     clock.hour = 20
     app.tick()
     app.tick()
-    assert len(bot.sent) == posted + 1
+    assert len(bot.sent) == sent_before_tick
+    assert len(bot.edits) == edits_before_tick + 1
 
 
 def test_daily_question_sent_once_per_day(env):

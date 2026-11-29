@@ -397,16 +397,19 @@ class BotApp:
                 chat["chat_id"],
                 f"{render.em('fire', ce)} <b>{name}</b> <i>в игре!</i>\n\n"
                 "<blockquote>Открой бота в личке и выбери, что тебе считать: <b>ПП и маты</b>, только <b>маты</b> или только <b>ПП</b>.\n"
-                "<i>Вечерний опрос будет приходить в личку, а лидерборд обновится сам.</i></blockquote>",
+                "<i>Вечерний опрос будет приходить в личку, а закреплённый лидерборд обновится сам.</i></blockquote>",
                 keyboard=kb,
             )
-            self.post_board(chat["chat_id"])
+            if not self.store.chat(chat["chat_id"])["pin_message_id"]:
+                self.create_pinned_board(chat["chat_id"])
+            else:
+                self.refresh_pins([chat["chat_id"]])
         else:
             self.bot.send_message(
                 chat["chat_id"],
-                f"{render.em('check', ce)} <b>{name}</b> <i>уже в игре</i> — посмотри лидерборд через <code>/checkin</code>.",
+                f"{render.em('check', ce)} <b>{name}</b> <i>уже в игре</i> — лидерборд обновляется в закрепе.",
             )
-        self.refresh_pins([chat["chat_id"]])
+            self.refresh_pins([chat["chat_id"]])
 
     def cmd_checkin(self, chat, sender, arg, is_private):
         if is_private:
@@ -445,6 +448,27 @@ class BotApp:
             }
         self.bot.send_message(chat["chat_id"], render.status_text(profile, day, custom=ce), keyboard=kb)
 
+    def create_pinned_board(self, chat_id, notify_error=False):
+        """Создаёт единственный лидерборд для чата, сохраняет его ID и закрепляет."""
+        chat = self.store.chat(chat_id)
+        if not chat:
+            return None, None
+        text, keyboard = self.leaderboard_payload(chat)
+        message = self.bot.send_message(chat_id, text, keyboard=keyboard)
+        msg_id = message["message_id"]
+        self.store.update_chat(chat_id, pin_message_id=msg_id)
+        pin_err = None
+        try:
+            self.bot.pin_chat_message(chat_id, msg_id, notify=False)
+        except ApiError as error:
+            pin_err = error.description
+            if notify_error:
+                self.bot.send_message(
+                    chat_id,
+                    f"Не смог закрепить: {esc(error.description)}. Сделай меня админом чата и повтори <code>/pin</code>.",
+                )
+        return msg_id, pin_err
+
     def cmd_pin(self, chat, sender, arg, is_private):
         chat_id = chat["chat_id"]
         if is_private:
@@ -453,17 +477,9 @@ class BotApp:
         if not self.store.members(chat_id):
             self.bot.send_message(chat_id, "Пока некого показывать — пусть все напишут <code>/join</code>.")
             return
-        text, keyboard = self.leaderboard_payload(chat)
-        message = self.bot.send_message(chat_id, text, keyboard=keyboard)
-        self.store.update_chat(chat_id, pin_message_id=message["message_id"])
-        try:
-            self.bot.pin_chat_message(chat_id, message["message_id"], notify=False)
-            self.bot.send_message(chat_id, "<i>Лидерборд закреплён и будет обновляться автоматически.</i>")
-        except ApiError as error:
-            self.bot.send_message(
-                chat_id,
-                f"Не смог закрепить: {esc(error.description)}. Сделай меня админом чата и повтори <code>/pin</code>.",
-            )
+        _, pin_err = self.create_pinned_board(chat_id, notify_error=True)
+        if not pin_err:
+            self.bot.send_message(chat_id, "<i>Единый лидерборд закреплён и теперь будет обновляться сам.</i>")
 
     def cmd_board_hour(self, chat, sender, arg, is_private):
         self.set_hour(chat, arg, "report_hour", is_private)
@@ -1268,7 +1284,7 @@ class BotApp:
                 print(f"напоминание {user_id}: {error.description}")
 
     def tick_losses(self, chat):
-        hour = chat["report_hour"]
+        hour = chat["ask_hour"] if chat["ask_hour"] is not None else chat["report_hour"]
         if hour is None:
             return
         local = self.clock(chat["timezone"])
@@ -1299,19 +1315,18 @@ class BotApp:
                 print(f"потеря стрика {user_id}: {error.description}")
 
     def tick_board(self, chat):
-        hour = chat["report_hour"]
-        if hour is None or not self.store.members(chat["chat_id"]):
+        """Не шлёт новых лидербордов каждый день — только обновляет единственный закреплённый."""
+        if not chat["pin_message_id"] or not self.store.members(chat["chat_id"]):
             return
+        hour = chat["ask_hour"] if chat["ask_hour"] is not None else 20
         local = self.clock(chat["timezone"])
         if local.hour != int(hour):
             return
         day = logic.day_str(local.date())
         if self.store.board_posted(chat["chat_id"], day):
             return
-        try:
-            self.post_board(chat["chat_id"], day)
-        except ApiError as error:
-            print(f"доска в {chat['chat_id']}: {error.description}")
+        self.refresh_pins([chat["chat_id"]])
+        self.store.mark_board(chat["chat_id"], day)
 
     def tick_ask(self, chat):
         hour = chat["ask_hour"]
