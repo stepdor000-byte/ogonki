@@ -48,7 +48,7 @@ class Service:
         user = self.store.user(user_id)
         active = self.store.user_habits(user_id)
         habits = {habit: self.habit_state(user_id, habit, day) for habit in HABITS}
-        total = sum(habits[habit]["streak"] for habit in active)
+        total = max((habits[habit]["streak"] for habit in active), default=0)
         label = name or (user["name"] if user else str(user_id))
         return {
             "user_id": user_id,

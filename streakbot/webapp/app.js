@@ -268,26 +268,31 @@ function renderWeek(data) {
 function renderProfile(data) {
   const profile = data.profile || { achievements: [], records: {} };
   const user = data.user || {};
+  const activeHabits = (data.active_habits && data.active_habits.length)
+    ? data.active_habits
+    : Object.keys(HABITS);
+  const curStreak = Math.max(
+    0,
+    ...activeHabits.map((key) => ((data.habits || {})[key] && data.habits[key].streak) || 0)
+  );
+
   el("profile-name").textContent = user.name || "Игрок";
   el("profile-username").textContent = user.username ? `@${user.username}` : "без username";
   el("avatar-initials").textContent = initials(user.name);
   el("profile-date").textContent = data.date ? `сегодня ${shortDay(data.date)}` : "привет";
-  el("profile-total").textContent = `🔥 ${data.total || 0}`;
+  el("profile-total").textContent = `🔥 ${curStreak} ${plural(curStreak, "день", "дня", "дней")}`;
 
-  countUp(el("total"), data.total || 0);
+  countUp(el("total"), curStreak);
 
   const chat = activeChat(data);
   el("hint").textContent = !chat
     ? "Напиши /join в чате с друзьями"
-    : data.total >= 1
-      ? `до цели ${nextMilestone(data.total)} · ${chat.title}`
+    : curStreak >= 1
+      ? `до цели ${nextMilestone(curStreak)} дн. · ${chat.title}`
       : "Отметь, что выполнено сегодня";
 
   renderWeek(data);
 
-  const activeHabits = (data.active_habits && data.active_habits.length)
-    ? data.active_habits
-    : Object.keys(HABITS);
   el("habits").innerHTML = activeHabits
     .map((key, index) =>
       habitCard(key, data.habits[key] || { streak: 0, best: 0, days: 0, status: 0, blocked: false }, index)

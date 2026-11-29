@@ -181,7 +181,10 @@ class MiniApp:
         )
         active_h = profile["active_habits"]
         best = max((profile["habits"][h]["best"] for h in active_h), default=0)
-        days = sum(profile["habits"][h]["days"] for h in active_h)
+        unique_days = set()
+        for h in active_h:
+            unique_days.update(self.store.streak_days(user_id, h))
+        days = len(unique_days)
         return {
             "user": {
                 "id": user_id,
