@@ -407,9 +407,12 @@ function render(data) {
   const activeHabits = (data.active_habits && data.active_habits.length)
     ? data.active_habits
     : Object.keys(HABITS);
-  const done = activeHabits.filter((key) => (data.habits || {})[key] && data.habits[key].status).length;
-  if (el("brand-done")) el("brand-done").textContent = done;
-  if (el("brand-total")) el("brand-total").textContent = activeHabits.length;
+  const topStreak = Math.max(
+    0,
+    ...activeHabits.map((key) => ((data.habits || {})[key] && data.habits[key].streak) || 0)
+  );
+  if (el("brand-done")) el("brand-done").textContent = topStreak;
+  if (el("brand-total")) el("brand-total").textContent = "365";
   document.body.dataset.ready = "1";
   if (requestedView === "admin" && data.is_admin && view !== "admin") {
     requestedView = "";
