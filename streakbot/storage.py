@@ -1,6 +1,8 @@
 import sqlite3
 from datetime import date, timedelta
 
+from .mat import DEFAULT_MAT_WORDS
+
 HABITS = ("mat", "pp")
 
 SCHEMA = """
@@ -68,6 +70,15 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS mat_words (
+    word TEXT PRIMARY KEY
+);
+CREATE TABLE IF NOT EXISTS mat_warnings (
+    user_id INTEGER NOT NULL,
+    day     TEXT    NOT NULL,
+    count   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, day)
+);
 """
 
 # колонки, которых не было в первой версии базы
@@ -96,6 +107,7 @@ class Storage:
     def __init__(self, path="streaks.db"):
         self.conn = sqlite3.connect(path, timeout=15, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        self._mat_cache = None
         self.conn.executescript(SCHEMA)
         self._migrate()
         self.conn.commit()
@@ -129,6 +141,19 @@ class Storage:
         if version < 1:
             self.conn.execute("UPDATE chats SET ask_hour=20 WHERE is_group=1 AND ask_hour=8")
             self.conn.execute("PRAGMA user_version=1")
+        if version < 2:
+            self.conn.executemany(
+                "INSERT OR IGNORE INTO mat_words(word) VALUES(?)",
+                [(w,) for w in DEFAULT_MAT_WORDS],
+            )
+            self.conn.execute("PRAGMA user_version=2")
+        else:
+            existing = self.conn.execute("SELECT COUNT(*) FROM mat_words").fetchone()[0]
+            if existing == 0:
+                self.conn.executemany(
+                    "INSERT OR IGNORE INTO mat_words(word) VALUES(?)",
+                    [(w,) for w in DEFAULT_MAT_WORDS],
+                )
 
         if "members" in tables and "chat_id" in self._columns("members"):
             self.conn.executescript(
@@ -385,6 +410,55 @@ class Storage:
             "DELETE FROM entries WHERE user_id=? AND habit=? AND day=? AND source='auto'",
             (user_id, habit, day),
         )
+        if habit == "mat":
+            self.conn.execute(
+                "DELETE FROM mat_warnings WHERE user_id=? AND day=?", (user_id, day)
+            )
+        self.conn.commit()
+
+    # ---------- словарь мата и предупреждения ----------
+    def mat_words(self):
+        if self._mat_cache is None:
+            rows = self.conn.execute("SELECT word FROM mat_words ORDER BY word").fetchall()
+            self._mat_cache = tuple(row["word"] for row in rows)
+        return self._mat_cache
+
+    def add_mat_word(self, word):
+        cleaned = (word or "").strip().lower().replace("ё", "е")
+        if not cleaned:
+            return
+        self.conn.execute("INSERT OR IGNORE INTO mat_words(word) VALUES(?)", (cleaned,))
+        self.conn.commit()
+        self._mat_cache = None
+
+    def remove_mat_word(self, word):
+        cleaned = (word or "").strip().lower().replace("ё", "е")
+        self.conn.execute("DELETE FROM mat_words WHERE word=?", (cleaned,))
+        self.conn.commit()
+        self._mat_cache = None
+
+    def mat_warning_count(self, user_id, day):
+        row = self.conn.execute(
+            "SELECT count FROM mat_warnings WHERE user_id=? AND day=?", (user_id, day)
+        ).fetchone()
+        return int(row["count"]) if row else 0
+
+    def add_mat_warning(self, user_id, day):
+        self.conn.execute(
+            "INSERT INTO mat_warnings(user_id, day, count) VALUES(?,?,1) "
+            "ON CONFLICT(user_id, day) DO UPDATE SET count = count + 1",
+            (user_id, day),
+        )
+        self.conn.commit()
+        return self.mat_warning_count(user_id, day)
+
+    def clear_mat_warnings(self, user_id, day=None):
+        if day is None:
+            self.conn.execute("DELETE FROM mat_warnings WHERE user_id=?", (user_id,))
+        else:
+            self.conn.execute(
+                "DELETE FROM mat_warnings WHERE user_id=? AND day=?", (user_id, day)
+            )
         self.conn.commit()
 
     def set_streak(self, user_id, habit, days_count, today):

@@ -197,18 +197,63 @@ def test_pin_command_pins_leaderboard_and_keeps_it_fresh(env):
     assert "🥑" in bot.edits[-1]["text"]
 
 
-def test_mat_watch_burns_fire_and_locks_the_day(env):
+def test_mat_watch_warns_first_then_burns_on_second(env):
     store, bot, app, _ = env
     app.handle(message(7, "/join"))
-    app.handle(message(7, "ну бля опять"))
 
+    # Обычные слова с похожими слогами НЕ должны считаться матом
+    before_safe = len(bot.sent)
+    for safe in (
+        "пойду раслабляться вечером",
+        "надо расслабляться и не оскорблять никого",
+        "употреблять воду полезно, купил за 100 рубля корабля",
+        "ребёнок хочет хлебать суп, тебе и себе тоже",
+        "страхуй жизнь, художник любит вебинар и команду",
+    ):
+        app.handle(message(7, safe))
+    assert len(bot.sent) == before_safe
+    assert store.mat_warning_count(7, DAY) == 0
+    assert not store.is_blocked(7, "mat", DAY)
+
+    # 1-й мат за день -> только предупреждение с тегом, огонёк ещё цел!
+    app.handle(message(7, "ну бля опять"))
+    assert store.mat_warning_count(7, DAY) == 1
+    assert not store.is_blocked(7, "mat", DAY)
+    assert "Предупреждение · 1/2" in bot.sent[-1]["text"]
+    assert 'tg://user?id=7' in bot.sent[-1]["text"]
+
+    # 2-й мат за этот же день -> огонёк сгорает и день блокируется!
+    app.handle(message(7, "да п*здец просто"))
+    assert store.mat_warning_count(7, DAY) == 2
     assert store.is_blocked(7, "mat", DAY)
-    assert "сгорел" in bot.sent[-1]["text"]
+    assert "Огонёк сгорел · 2/2" in bot.sent[-1]["text"]
+    assert 'tg://user?id=7' in bot.sent[-1]["text"]
 
     app.handle(dm_press(7, f"d:mat+:{DAY}"))
     assert bot.answers[-1]["alert"] is True
     assert "закрыт" in bot.answers[-1]["text"]
     assert store.streak_days(7, "mat") == set()
+
+
+def test_mat_dictionary_is_seeded_in_db_and_emoji_slots_exist():
+    from streakbot import mat
+    from streakbot.miniapp import MiniApp
+
+    store = Storage(":memory:")
+    words = store.mat_words()
+    assert len(words) >= 80
+    assert mat.has_mat("бляяяять", words)
+    assert mat.has_mat("б.л.я", words)
+    assert mat.has_mat("нахуй", words)
+    assert mat.has_mat("заебала", words)
+    assert not mat.has_mat("раслабляться", words)
+    assert not mat.has_mat("расслабляться", words)
+    assert not mat.has_mat("употреблять", words)
+    assert not mat.has_mat("блин", words)
+
+    mini = MiniApp(store, Service(store), admin_ids={100})
+    slots = {item["slot"] for item in mini.admin_overview()["emojis"]}
+    assert {"warn", "burn"} <= slots
 
 
 def test_matwatch_off_ignores_swearing(env):

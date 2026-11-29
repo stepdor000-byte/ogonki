@@ -3,7 +3,7 @@ import os
 import re
 from datetime import timedelta
 
-from . import logic, render
+from . import logic, mat, render
 from .logic import HABITS
 from .render import esc
 from .service import Service, local_now
@@ -103,12 +103,6 @@ def parse_admin_usernames(raw):
             names.add(cleaned)
     return names
 
-
-MAT_RE = re.compile(
-    r"(бля|хуй|хуя|хуё|хуе|пизд|ебат|ебал|ебан|ебёт|ебет|ёбат|ёбал|ёбан|заеб|заёб|"
-    r"наеб|наёб|охуе|ахуе|сука|суки|долбоёб|долбоеб|мудак|мудил|гандон)",
-    re.IGNORECASE,
-)
 
 PM_HINT = "Это команда для чата с друзьями. Добавь меня в чат и напиши там /join."
 ADMIN_PAGE_SIZE = 8
@@ -1468,18 +1462,26 @@ class BotApp:
         day = self.service.day_for(chat)
         if self.store.is_blocked(user_id, "mat", day):
             return
-        if not MAT_RE.search(text):
+        if not mat.has_mat(text, self.store.mat_words()):
+            return
+        ce = self.custom_emojis()
+        name = display_name(sender)
+        username = sender.get("username") or ""
+        strikes = self.store.add_mat_warning(user_id, day)
+        if strikes == 1:
+            self.try_react(chat_id, message_id, "🤯")
+            self.bot.send_message(
+                chat_id,
+                render.mat_warning_text(user_id, name, username, custom=ce),
+            )
             return
         self.store.block(user_id, "mat", day, chat_id)
         self.try_react(chat_id, message_id, MAT_REACTIONS[user_id % len(MAT_REACTIONS)])
-        ce = self.custom_emojis()
-        name = esc(display_name(sender))
         self.bot.send_message(
             chat_id,
-            f"🚫 <b>{name}</b>, <i>мат в чате!</i>\n"
-            f"<blockquote>{render.em('mat', ce)} Огонёк <b>«Без мата»</b> сгорел — новая серия начнётся завтра.</blockquote>",
+            render.mat_burned_text(user_id, name, username, custom=ce),
         )
-        self.refresh_pins([chat_id])
+        self.refresh_pins([c["chat_id"] for c in self.store.chats_of(user_id)])
 
     # ---------- ежедневные рассылки ----------
     def tick(self):

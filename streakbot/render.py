@@ -20,6 +20,8 @@ EMOJI_SLOTS = {
     "chart": ("📊", "Статистика / стрик"),
     "cmd": ("📖", "Кнопка «Команды»"),
     "admcmd": ("🔑", "Кнопка «Админ-команды»"),
+    "warn": ("🚨", "Предупреждение за мат (1/2)"),
+    "burn": ("💥", "Сгорание огонька за мат (2/2)"),
 }
 
 HABIT_EMOJI = {"mat": EMOJI_SLOTS["mat"][0], "pp": EMOJI_SLOTS["pp"][0]}
@@ -569,6 +571,33 @@ def streak_lost_text(name, best_streak, day, custom=None):
         f"<blockquote>Лучший стрик был {tiktok_fire(best_streak, custom)}.\n"
         f"<i>Сегодня {short_day(day)} — отличный момент начать новую серию.</i></blockquote>\n\n"
         "↓ <b>Отметь сегодняшний день</b>"
+    )
+
+
+def user_mention(user_id, name, username=""):
+    uname = (username or "").strip().lstrip("@")
+    if uname:
+        return f"@{esc(uname)}"
+    return f'<a href="tg://user?id={user_id}"><b>{esc(name)}</b></a>'
+
+
+def mat_warning_text(user_id, name, username="", custom=None):
+    tag = user_mention(user_id, name, username)
+    return (
+        f"{em('warn', custom)} <b>Предупреждение · 1/2</b>\n"
+        f"{tag}, <i>аккуратнее со словами!</i>\n\n"
+        f"<blockquote>{em('mat', custom)} Первый мат за сегодня — огонёк <b>«Без мата»</b> пока цел.\n"
+        "<i>Ещё один мат до конца дня — и серия сгорит.</i></blockquote>"
+    )
+
+
+def mat_burned_text(user_id, name, username="", custom=None):
+    tag = user_mention(user_id, name, username)
+    return (
+        f"{em('burn', custom)} <b>Огонёк сгорел · 2/2</b>\n"
+        f"{tag}, <i>второй мат за сегодня!</i>\n\n"
+        f"<blockquote>{em('mat', custom)} Огонёк <b>«Без мата»</b> сгорел и закрыт до завтра.\n"
+        "<i>Новая серия начнётся со следующего дня — лидерборд обновлён.</i></blockquote>"
     )
 
 
