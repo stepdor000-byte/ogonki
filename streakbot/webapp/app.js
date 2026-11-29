@@ -11,10 +11,10 @@ if (tg) {
 }
 
 const HABITS = {
-  mat: { emoji: "🤐", title: "Маты", short: "без мата" },
-  pp: { emoji: "🥦", title: "Питание", short: "правильное питание" },
+  mat: { emoji: "🫧", title: "Без мата", short: "без мата" },
+  pp: { emoji: "🥑", title: "Питание", short: "правильное питание" },
 };
-const MEDALS = { 1: "🥇", 2: "🥈", 3: "🥉" };
+const MEDALS = { 1: "👑", 2: "2.", 3: "3." };
 const MILESTONES = [3, 7, 14, 30, 60, 100];
 const VIEWS = ["board", "chats", "profile"];
 
@@ -192,22 +192,22 @@ function habitCard(key, habit, index) {
     </button>`;
 }
 
-function boardRow(member, index) {
-  const medal = MEDALS[index + 1] || `${index + 1}.`;
-  const split = Object.keys(HABITS)
-    .map((key) => {
-      const habit = (member.habits && member.habits[key]) || {};
-      const cls = habit.blocked ? "is-blocked" : habit.status ? "is-done" : "is-off";
-      const mark = habit.blocked ? " 🚫" : habit.status ? " ✅" : "";
-      return `<b class="h-pill ${key} ${cls}">${HABITS[key].emoji} ${habit.streak || 0}${mark}</b>`;
-    })
-    .join("");
+function habitBoardRow(member, habitKey, index, topStreak) {
+  const habit = (member.habits && member.habits[habitKey]) || {};
+  const streak = habit.streak || 0;
+  const isLeader = index === 0 && streak > 0 && streak === topStreak;
+  const badge = isLeader ? "👑" : `${index + 1}.`;
+  let right = `<span class="score-dash">—</span>`;
+  if (habit.blocked) {
+    right = `<span class="score-blocked">🚫 мат</span>`;
+  } else if (streak > 0) {
+    right = `<span class="score-fire">🔥 <b>${streak}</b></span>`;
+  }
   return `
-    <li class="${member.me ? "is-me" : ""}" style="--i:${index}">
-      <span class="medal">${medal}</span>
+    <li class="board-row ${member.me ? "is-me" : ""} ${isLeader ? "is-leader" : ""}" style="--i:${index}">
+      <span class="medal">${badge}</span>
       <span class="who">${escapeHtml(member.name)}${member.me ? " <em>ты</em>" : ""}</span>
-      <span class="score"><span data-count="${member.total}">${member.total}</span><small>${flame(member.total)}</small></span>
-      <span class="split">${split}</span>
+      <span class="score">${right}</span>
     </li>`;
 }
 
@@ -258,12 +258,20 @@ function renderProfile(data) {
       ? `до цели ${nextMilestone(data.total)} подряд · ${chat.title}`
       : "Отметь, что выполнено сегодня";
 
-  const habits = Object.keys(HABITS);
-  el("habits").innerHTML = habits
+  const activeHabits = (data.active_habits && data.active_habits.length)
+    ? data.active_habits
+    : Object.keys(HABITS);
+  el("habits").innerHTML = activeHabits
     .map((key, index) =>
       habitCard(key, data.habits[key] || { streak: 0, best: 0, days: 0, status: 0, blocked: false }, index)
     )
     .join("");
+
+  const curMode = activeHabits.slice().sort().join(",");
+  document.querySelectorAll(".mode-btn").forEach((node) => {
+    const modeVal = node.dataset.mode.split(",").sort().join(",");
+    node.classList.toggle("is-active", modeVal === curMode);
+  });
 
   countUp(el("stat-best"), profile.best || 0);
   countUp(el("stat-days"), profile.days || 0);
@@ -280,9 +288,32 @@ function renderProfile(data) {
     .join("");
 }
 
+function renderHabitList(listId, chat, habitKey, inGame) {
+  const node = el(listId);
+  if (!node) return;
+  if (!chat || !chat.members.length) {
+    node.innerHTML = `<li class="empty">${inGame ? "В этом чате ещё никто не вступил — /join" : "Напиши /join в чате с друзьями"}</li>`;
+    return;
+  }
+  const participants = chat.members
+    .filter((m) => !m.active_habits || m.active_habits.includes(habitKey))
+    .slice()
+    .sort((a, b) => {
+      const sa = (a.habits && a.habits[habitKey] && a.habits[habitKey].streak) || 0;
+      const sb = (b.habits && b.habits[habitKey] && b.habits[habitKey].streak) || 0;
+      return sb - sa || a.name.localeCompare(b.name, "ru");
+    });
+  if (!participants.length) {
+    node.innerHTML = `<li class="empty">Никто пока не выбрал этот раздел</li>`;
+    return;
+  }
+  const topStreak = (participants[0].habits && participants[0].habits[habitKey] && participants[0].habits[habitKey].streak) || 0;
+  node.innerHTML = participants.map((m, i) => habitBoardRow(m, habitKey, i, topStreak)).join("");
+}
+
 function renderBoard(data) {
   const chat = activeChat(data);
-  el("board-date").textContent = data.date ? `сегодня ${shortDay(data.date)}` : "привет";
+  el("board-date").textContent = chat ? `${chat.title} · общий лидерборд` : "общий лидерборд";
   el("tabs").innerHTML = (data.chats || [])
     .map(
       (item) =>
@@ -290,9 +321,9 @@ function renderBoard(data) {
     )
     .join("");
   el("chat-name").textContent = chat ? chat.title : "—";
-  el("board").innerHTML = chat && chat.members.length
-    ? chat.members.map(boardRow).join("")
-    : `<li class="empty">${data.in_game ? "В этом чате ещё никто не вступил — /join" : "Напиши /join в чате с друзьями"}</li>`;
+  if (el("chat-name-mat")) el("chat-name-mat").textContent = chat ? chat.title : "—";
+  renderHabitList("board-pp", chat, "pp", data.in_game);
+  renderHabitList("board-mat", chat, "mat", data.in_game);
 }
 
 function renderChats(data) {
@@ -310,8 +341,12 @@ function render(data) {
   renderProfile(data);
   renderBoard(data);
   renderChats(data);
-  const done = Object.keys(HABITS).filter((key) => (data.habits || {})[key] && data.habits[key].status).length;
+  const activeHabits = (data.active_habits && data.active_habits.length)
+    ? data.active_habits
+    : Object.keys(HABITS);
+  const done = activeHabits.filter((key) => (data.habits || {})[key] && data.habits[key].status).length;
   if (el("brand-done")) el("brand-done").textContent = done;
+  if (el("brand-total")) el("brand-total").textContent = activeHabits.length;
   document.body.dataset.ready = "1";
   hideSplash();
   maybeStartTour();
@@ -478,6 +513,22 @@ async function toggle(habitKey) {
   }
 }
 
+async function switchMode(csv) {
+  const habits = csv.split(",").filter(Boolean);
+  const chat = activeChat(state);
+  buzz("light");
+  try {
+    const next = await api("/api/mode", {
+      method: "POST",
+      body: JSON.stringify({ habits, chat_id: chat ? chat.chat_id : null }),
+    });
+    render(next);
+    toast("Режим привычек обновлён ✅");
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
 document.addEventListener("click", (event) => {
   const dockBtn = event.target.closest("[data-view]");
   if (dockBtn) {
@@ -487,6 +538,11 @@ document.addEventListener("click", (event) => {
   const habitButton = event.target.closest("[data-habit]");
   if (habitButton) {
     toggle(habitButton.dataset.habit);
+    return;
+  }
+  const modeBtn = event.target.closest("[data-mode]");
+  if (modeBtn) {
+    switchMode(modeBtn.dataset.mode);
     return;
   }
   const chatTab = event.target.closest("[data-chat]");

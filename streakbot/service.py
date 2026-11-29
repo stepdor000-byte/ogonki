@@ -46,14 +46,17 @@ class Service:
 
     def profile(self, user_id, day, name=None):
         user = self.store.user(user_id)
+        active = self.store.user_habits(user_id)
         habits = {habit: self.habit_state(user_id, habit, day) for habit in HABITS}
-        total = sum(state["streak"] for state in habits.values())
+        total = sum(habits[habit]["streak"] for habit in active)
         label = name or (user["name"] if user else str(user_id))
         return {
             "user_id": user_id,
             "name": label,
             "username": user["username"] if user else "",
             "dm": bool(user and user["dm"]),
+            "active_habits": active,
+            "habits_set": self.store.habits_chosen(user_id),
             "habits": habits,
             "total": total,
         }

@@ -1,6 +1,47 @@
 import json
+import re
 import urllib.error
 import urllib.request
+
+TG_EMOJI_RE = re.compile(r'<tg-emoji\b[^>]*>(.*?)</tg-emoji>', re.DOTALL)
+
+# Стандартные message_effect_id в Telegram Bot API (работают в личке)
+EFFECT_FIRE = "5104841245755180586"
+EFFECT_PARTY = "5046509860389126442"
+EFFECT_HEART = "5159385139981059251"
+EFFECT_LIKE = "5107584321108051014"
+
+
+def strip_custom_markup(text):
+    return TG_EMOJI_RE.sub(r"\1", text or "")
+
+
+def strip_button_icons(keyboard):
+    if not keyboard or "inline_keyboard" not in keyboard:
+        return keyboard
+    return {
+        **keyboard,
+        "inline_keyboard": [
+            [{k: v for k, v in btn.items() if k != "icon_custom_emoji_id"} for btn in row]
+            for row in keyboard["inline_keyboard"]
+        ],
+    }
+
+
+def _is_optional_feature_error(error):
+    desc = (error.description or "").upper()
+    return any(
+        token in desc
+        for token in (
+            "CUSTOM_EMOJI",
+            "DOCUMENT_INVALID",
+            "BUTTON_ICON",
+            "ICON_CUSTOM_EMOJI",
+            "EFFECT",
+            "MESSAGE_EFFECT",
+            "PREMIUM",
+        )
+    )
 
 
 class ApiError(Exception):
@@ -47,7 +88,7 @@ class Bot:
             params["offset"] = offset
         return self.call("getUpdates", params, timeout=timeout + 20)
 
-    def send_message(self, chat_id, text, keyboard=None):
+    def send_message(self, chat_id, text, keyboard=None, effect_id=None):
         params = {
             "chat_id": chat_id,
             "text": text,
@@ -56,7 +97,22 @@ class Bot:
         }
         if keyboard:
             params["reply_markup"] = keyboard
-        return self.call("sendMessage", params)
+        if effect_id:
+            params["message_effect_id"] = effect_id
+        try:
+            return self.call("sendMessage", params)
+        except ApiError as error:
+            if not _is_optional_feature_error(error):
+                raise
+            fallback = {
+                "chat_id": chat_id,
+                "text": strip_custom_markup(text),
+                "parse_mode": "HTML",
+                "link_preview_options": {"is_disabled": True},
+            }
+            if keyboard:
+                fallback["reply_markup"] = strip_button_icons(keyboard)
+            return self.call("sendMessage", fallback)
 
     def edit_message(self, chat_id, message_id, text, keyboard=None):
         params = {
@@ -68,7 +124,21 @@ class Bot:
         }
         if keyboard is not None:
             params["reply_markup"] = keyboard
-        return self.call("editMessageText", params)
+        try:
+            return self.call("editMessageText", params)
+        except ApiError as error:
+            if not _is_optional_feature_error(error):
+                raise
+            fallback = {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "text": strip_custom_markup(text),
+                "parse_mode": "HTML",
+                "link_preview_options": {"is_disabled": True},
+            }
+            if keyboard is not None:
+                fallback["reply_markup"] = strip_button_icons(keyboard)
+            return self.call("editMessageText", fallback)
 
     def answer_callback_query(self, callback_id, text=None, show_alert=False):
         params = {"callback_query_id": callback_id}

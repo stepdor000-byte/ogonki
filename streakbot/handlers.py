@@ -1,13 +1,14 @@
+import math
 import os
 import re
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from . import logic, render
 from .logic import HABITS
 from .render import esc
 from .service import Service, local_now
 from .storage import LockedCheck
-from .telegram import ApiError
+from .telegram import ApiError, EFFECT_FIRE, EFFECT_PARTY
 
 
 def resolve_webapp_url(env=None):
@@ -22,13 +23,33 @@ def resolve_webapp_url(env=None):
         return domain
     return f"https://{domain}"
 
+
+def parse_admin_ids(raw):
+    ids = set()
+    for part in str(raw or "").split(","):
+        cleaned = part.strip()
+        if cleaned.lstrip("-").isdigit():
+            ids.add(int(cleaned))
+    return ids
+
+
+def parse_admin_usernames(raw):
+    names = set()
+    for part in str(raw or "").split(","):
+        cleaned = part.strip().lstrip("@").lower()
+        if cleaned:
+            names.add(cleaned)
+    return names
+
+
 MAT_RE = re.compile(
     r"(бля|хуй|хуя|хуё|хуе|пизд|ебат|ебал|ебан|ебёт|ебет|ёбат|ёбал|ёбан|заеб|заёб|"
     r"наеб|наёб|охуе|ахуе|сука|суки|долбоёб|долбоеб|мудак|мудил|гандон)",
     re.IGNORECASE,
 )
 
-PM_HINT = "Это команда для чата с друзьями. Добавь меня в чат и там /join."
+PM_HINT = "Это команда для чата с друзьями. Добавь меня в чат и напиши там /join."
+ADMIN_PAGE_SIZE = 8
 
 
 def display_name(user):
@@ -46,13 +67,57 @@ def chat_field(chat, name, default=None):
 
 
 class BotApp:
-    def __init__(self, storage, bot, service=None, webapp_url="", clock=None):
+    def __init__(
+        self,
+        storage,
+        bot,
+        service=None,
+        webapp_url="",
+        clock=None,
+        admin_ids=None,
+        admin_usernames=None,
+    ):
         self.store = storage
         self.bot = bot
         self.service = service or Service(storage)
         self.webapp_url = webapp_url
         self.clock = clock or local_now
         self.offset = None
+        self.admin_ids = (
+            set(admin_ids)
+            if admin_ids is not None
+            else parse_admin_ids(os.environ.get("ADMIN_IDS", ""))
+        )
+        self.admin_usernames = (
+            {u.lstrip("@").lower() for u in admin_usernames}
+            if admin_usernames is not None
+            else parse_admin_usernames(os.environ.get("ADMIN_USERNAMES", "fishingsol"))
+        )
+        self.admin_pending = {}
+
+    def custom_emojis(self):
+        return self.store.custom_emojis()
+
+    def is_admin(self, sender):
+        if not sender:
+            return False
+        uid = sender.get("id")
+        uname = (sender.get("username") or "").lstrip("@").lower()
+        if uid in self.admin_ids:
+            return True
+        if uname and uname in self.admin_usernames:
+            if uid:
+                self.admin_ids.add(uid)
+            return True
+        return False
+
+    def try_react(self, chat_id, message_id, emoji):
+        if not message_id or not self.bot:
+            return
+        try:
+            self.bot.set_reaction(chat_id, message_id, emoji)
+        except ApiError as error:
+            print(f"реакция {chat_id}: {error.description}")
 
     # ---------- запуск ----------
     def run_once(self, timeout=20):
@@ -104,16 +169,26 @@ class BotApp:
             if user_id:
                 self.store.upsert_user(user_id, display_name(sender), sender.get("username") or "")
 
+        # Ожидание ввода в админ-панели (число дней, премиум-эмодзи, объявление)
+        if is_private and user_id in self.admin_pending and self.is_admin(sender):
+            if text.lower() in ("/cancel", "отмена"):
+                self.admin_pending.pop(user_id, None)
+                self.send_admin_home(chat_id)
+                return
+            if not text.startswith("/"):
+                self.handle_admin_input(user_id, chat_id, message)
+                return
+
         if not text.startswith("/"):
             if not is_private:
-                self.watch_mat(chat, sender, text)
+                self.watch_mat(chat, sender, text, message.get("message_id"))
             return
 
         head, _, arg = text.partition(" ")
         command = head.split("@")[0].lower()
         arg = arg.strip()
 
-        self.dispatch(chat, sender, command, arg, is_private)
+        self.dispatch(chat, sender, command, arg, is_private, message.get("message_id"))
 
     # ---------- команды ----------
     COMMANDS = {
@@ -127,6 +202,9 @@ class BotApp:
         "/status": "status",
         "/me": "status",
         "/стрик": "status",
+        "/habits": "habits",
+        "/режим": "habits",
+        "/привычки": "habits",
         "/pin": "pin",
         "/закрепить": "pin",
         "/settime": "board_hour",
@@ -141,31 +219,101 @@ class BotApp:
         "/ответить": "ask",
         "/stop": "stop",
         "/стоп": "stop",
+        "/admin": "admin",
+        "/админ": "admin",
     }
 
-    def dispatch(self, chat, sender, command, arg, is_private):
+    def dispatch(self, chat, sender, command, arg, is_private, message_id=None):
         action = self.COMMANDS.get(command)
         if action is None:
             return False
+        self._last_message_id = message_id
         getattr(self, f"cmd_{action}")(chat, sender, arg, is_private)
         return True
 
     def cmd_help(self, chat, sender, arg, is_private):
-        self.send_help(chat, is_private)
+        if is_private and arg.lower() == "mode":
+            self.cmd_habits(chat, sender, "", is_private)
+            return
+        if is_private:
+            self.try_react(chat["chat_id"], getattr(self, "_last_message_id", None), "🔥")
+        self.send_help(chat, is_private, sender=sender)
 
-    def send_help(self, chat, is_private):
+    def send_help(self, chat, is_private, sender=None):
+        ce = self.custom_emojis()
+        user_id = sender.get("id") if sender else (chat["chat_id"] if is_private else None)
+        active = self.store.user_habits(user_id) if user_id and is_private else None
+        in_game = bool(self.store.chats_of(user_id)) if user_id and is_private else True
+
         rows = []
-        app_btn = self.app_button(chat_field(chat, "chat_id"), is_private, "📊 Открыть приложение")
+        app_btn = self.app_button(
+            chat_field(chat, "chat_id"), is_private, "Открыть приложение", custom=ce
+        )
         if app_btn:
             rows.append([app_btn])
         invite = self.invite_url()
         if invite:
-            rows.append([{"text": "👥 Добавить в чат", "url": invite, "style": "success"}])
+            rows.append(
+                [render.btn("Добавить в чат", style="success", icon="chat", custom=ce, url=invite)]
+            )
+        if is_private:
+            rows.append(
+                [
+                    render.btn("Мои привычки", icon="gear", custom=ce, callback_data="mode:open"),
+                    render.btn("Мой стрик", icon="chart", custom=ce, callback_data="me:status"),
+                ]
+            )
+            if self.is_admin(sender):
+                rows.append(
+                    [
+                        render.btn(
+                            "Админ-панель",
+                            style="primary",
+                            icon="shield",
+                            custom=ce,
+                            callback_data="adm:home",
+                        )
+                    ]
+                )
         keyboard = {"inline_keyboard": rows} if rows else None
-        text = render.HELP
-        if is_private and not self.store.chats_of(chat["chat_id"]):
-            text += "\n\n<i>Пока ты не в игре: добавь бота в чат друзей и напиши там /join.</i>"
+        text = render.help_text(active_habits=active, in_game=in_game, custom=ce)
         self.bot.send_message(chat["chat_id"], text, keyboard=keyboard)
+
+    def cmd_habits(self, chat, sender, arg, is_private):
+        ce = self.custom_emojis()
+        user_id = sender.get("id")
+        if not user_id:
+            return
+        if not is_private:
+            username = self.bot_username()
+            kb = None
+            if username:
+                kb = {
+                    "inline_keyboard": [
+                        [
+                            render.btn(
+                                "Выбрать привычки в личке",
+                                style="primary",
+                                icon="gear",
+                                custom=ce,
+                                url=f"https://t.me/{username}?start=mode",
+                            )
+                        ]
+                    ]
+                }
+            self.bot.send_message(
+                chat["chat_id"],
+                f"{render.em('gear', ce)} <b>Настройка привычек</b> — <i>выбери режим в личке с ботом, чтобы у каждой участницы были свои кнопки.</i>",
+                keyboard=kb,
+            )
+            return
+        active = self.store.user_habits(user_id)
+        first = not self.store.habits_chosen(user_id)
+        self.bot.send_message(
+            chat["chat_id"],
+            render.mode_text(active, display_name(sender), first_time=first, custom=ce),
+            keyboard=render.mode_keyboard(active, include_back=True, custom=ce),
+        )
 
     def bot_username(self):
         if getattr(self, "_username", None) is None:
@@ -180,23 +328,27 @@ class BotApp:
         username = self.bot_username()
         return f"https://t.me/{username}?startgroup=true" if username else ""
 
-    def app_button(self, chat_id, is_private, text="📊 Открыть приложение"):
+    def app_button(self, chat_id, is_private, text="Открыть приложение", custom=None):
         if is_private:
             if not self.webapp_url:
                 return None
-            return {
-                "text": text,
-                "web_app": {"url": self.app_url(chat_id)},
-                "style": "primary",
-            }
+            return render.btn(
+                text,
+                style="primary",
+                icon="app",
+                custom=custom,
+                web_app={"url": self.app_url(chat_id)},
+            )
         username = self.bot_username()
         if not username:
             return None
-        return {
-            "text": text,
-            "url": f"https://t.me/{username}?start=app",
-            "style": "primary",
-        }
+        return render.btn(
+            text,
+            style="primary",
+            icon="app",
+            custom=custom,
+            url=f"https://t.me/{username}?start=app",
+        )
 
     def cmd_join(self, chat, sender, arg, is_private):
         if is_private:
@@ -204,17 +356,42 @@ class BotApp:
             return
         if not sender.get("id"):
             return
-        created = self.store.join(chat["chat_id"], sender["id"], display_name(sender), sender.get("username") or "")
+        ce = self.custom_emojis()
+        created = self.store.join(
+            chat["chat_id"], sender["id"], display_name(sender), sender.get("username") or ""
+        )
         name = esc(display_name(sender))
         if created:
+            self.try_react(chat["chat_id"], getattr(self, "_last_message_id", None), "🎉")
+            username = self.bot_username()
+            kb = None
+            if username:
+                kb = {
+                    "inline_keyboard": [
+                        [
+                            render.btn(
+                                "Выбрать привычки (ПП / Маты)",
+                                style="primary",
+                                icon="gear",
+                                custom=ce,
+                                url=f"https://t.me/{username}?start=mode",
+                            )
+                        ]
+                    ]
+                }
             self.bot.send_message(
                 chat["chat_id"],
-                f"🔥 {name} в игре.\n{render.BAR}\n"
-                "Дальше: /checkin — лидерборд, или отвечай в личке на мой опрос.",
+                f"{render.em('fire', ce)} <b>{name}</b> <i>в игре!</i>\n\n"
+                "<blockquote>Открой бота в личке и выбери, что тебе считать: <b>ПП и маты</b>, только <b>маты</b> или только <b>ПП</b>.\n"
+                "<i>Вечерний опрос будет приходить в личку, а лидерборд обновится сам.</i></blockquote>",
+                keyboard=kb,
             )
             self.post_board(chat["chat_id"])
         else:
-            self.bot.send_message(chat["chat_id"], f"{name} уже в игре — /checkin")
+            self.bot.send_message(
+                chat["chat_id"],
+                f"{render.em('check', ce)} <b>{name}</b> <i>уже в игре</i> — посмотри лидерборд через <code>/checkin</code>.",
+            )
         self.refresh_pins([chat["chat_id"]])
 
     def cmd_checkin(self, chat, sender, arg, is_private):
@@ -228,18 +405,31 @@ class BotApp:
             self.bot.send_message(chat["chat_id"], PM_HINT)
             return
         if sender.get("id") and self.store.leave(chat["chat_id"], sender["id"]):
-            self.bot.send_message(chat["chat_id"], f"{esc(display_name(sender))} вышел из игры.")
+            self.bot.send_message(
+                chat["chat_id"], f"<b>{esc(display_name(sender))}</b> <i>вышла из игры.</i>"
+            )
             self.refresh_pins([chat["chat_id"]])
         else:
-            self.bot.send_message(chat["chat_id"], "Тебя и не было в игре — /join.")
+            self.bot.send_message(chat["chat_id"], "Тебя и не было в игре — напиши <code>/join</code>.")
 
     def cmd_status(self, chat, sender, arg, is_private):
         user_id = sender.get("id")
         if not user_id:
             return
+        ce = self.custom_emojis()
         day = self.service.day_for(chat if chat_field(chat, "is_group") else None)
         profile = self.service.profile(user_id, day, display_name(sender))
-        self.bot.send_message(chat["chat_id"], render.status_text(profile, day))
+        kb = None
+        if is_private:
+            kb = {
+                "inline_keyboard": [
+                    [
+                        render.btn("Мои привычки", style="primary", icon="gear", custom=ce, callback_data="mode:open"),
+                        render.btn("Отметить сегодня", style="success", icon="fire", custom=ce, callback_data="me:ask"),
+                    ]
+                ]
+            }
+        self.bot.send_message(chat["chat_id"], render.status_text(profile, day, custom=ce), keyboard=kb)
 
     def cmd_pin(self, chat, sender, arg, is_private):
         chat_id = chat["chat_id"]
@@ -247,18 +437,18 @@ class BotApp:
             self.bot.send_message(chat_id, PM_HINT)
             return
         if not self.store.members(chat_id):
-            self.bot.send_message(chat_id, "Пока некого показывать — пусть все напишут /join.")
+            self.bot.send_message(chat_id, "Пока некого показывать — пусть все напишут <code>/join</code>.")
             return
         text, keyboard = self.leaderboard_payload(chat)
         message = self.bot.send_message(chat_id, text, keyboard=keyboard)
         self.store.update_chat(chat_id, pin_message_id=message["message_id"])
         try:
             self.bot.pin_chat_message(chat_id, message["message_id"], notify=False)
-            self.bot.send_message(chat_id, "📌 Лидерборд закреплён и будет обновляться сам.")
+            self.bot.send_message(chat_id, "<i>Лидерборд закреплён и будет обновляться автоматически.</i>")
         except ApiError as error:
             self.bot.send_message(
                 chat_id,
-                f"Не смог закрепить: {esc(error.description)}. Сделай меня админом чата и повтори /pin.",
+                f"Не смог закрепить: {esc(error.description)}. Сделай меня админом чата и повтори <code>/pin</code>.",
             )
 
     def cmd_board_hour(self, chat, sender, arg, is_private):
@@ -276,26 +466,26 @@ class BotApp:
         lowered = arg.lower()
         if lowered in ("off", "выкл", "выключить", "стоп"):
             self.store.update_chat(chat_id, **{field: None})
-            what = "дневная доска" if field == "report_hour" else "опрос в личке"
-            self.bot.send_message(chat_id, f"{what} выключена.")
+            what = "дневной лидерборд" if field == "report_hour" else "опрос в личке"
+            self.bot.send_message(chat_id, f"{what} выключен.")
             return
         if not lowered:
-            what = "Доска" if field == "report_hour" else "Опрос в личке"
+            what = "Лидерборд" if field == "report_hour" else "Опрос в личке"
             if current is None:
-                self.bot.send_message(chat_id, f"{what} выключен(а).")
+                self.bot.send_message(chat_id, f"{what} выключен.")
             else:
-                self.bot.send_message(chat_id, f"{what}: каждый день в {int(current):02d}:00.")
+                self.bot.send_message(chat_id, f"{what}: каждый день в <code>{int(current):02d}:00</code>.")
             return
         try:
             hour = int(lowered)
         except ValueError:
             hour = -1
         if not 0 <= hour <= 23:
-            self.bot.send_message(chat_id, "Часы от 0 до 23. Например: /settime 20")
+            self.bot.send_message(chat_id, "Часы от 0 до 23. Например: <code>/settime 20</code>")
             return
         self.store.update_chat(chat_id, **{field: hour})
-        what = "доску" if field == "report_hour" else "опрос в личку"
-        self.bot.send_message(chat_id, f"Ок, каждый день в {hour:02d}:00 пришлю {what}.")
+        what = "лидерборд" if field == "report_hour" else "опрос в личку"
+        self.bot.send_message(chat_id, f"Ок, каждый день в <code>{hour:02d}:00</code> пришлю {what}.")
         self.refresh_pins([chat_id])
 
     def cmd_matwatch(self, chat, sender, arg, is_private):
@@ -306,18 +496,18 @@ class BotApp:
         lowered = arg.lower()
         if lowered in ("on", "вкл", "1"):
             self.store.update_chat(chat_id, mat_watch=1)
-            self.bot.send_message(chat_id, "Ловлю мат в чате: 🤐 сгорает у того, кто матерится.")
+            self.bot.send_message(chat_id, "Ловлю мат в чате: огонёк «Без мата» сгорает у тех, кто его отслеживает.")
             return
         if lowered in ("off", "выкл", "0"):
             self.store.update_chat(chat_id, mat_watch=0)
-            self.bot.send_message(chat_id, "Мат больше не отслеживаю — только кнопки.")
+            self.bot.send_message(chat_id, "Мат больше не отслеживаю — только отметки в личке.")
             return
         state = "включено" if self.store.chat(chat_id)["mat_watch"] else "выключено"
-        self.bot.send_message(chat_id, f"Отслеживание мата {state}. Переключить: /matwatch on|off")
+        self.bot.send_message(chat_id, f"Отслеживание мата {state}. Переключить: <code>/matwatch on|off</code>")
 
     def cmd_ask(self, chat, sender, arg, is_private):
         if not is_private:
-            self.bot.send_message(chat["chat_id"], "Опрос приходит в личку — напиши мне туда /ask.")
+            self.bot.send_message(chat["chat_id"], "Опрос приходит в личку — напиши мне туда <code>/ask</code>.")
             return
         self.send_question(sender.get("id"), force=True)
 
@@ -327,13 +517,29 @@ class BotApp:
             return
         self.store.set_dm(user_id, False)
         self.bot.send_message(
-            chat["chat_id"], "Ок, опрос в личку больше не присылаю. Вернуть — /ask."
+            chat["chat_id"], "Ок, опрос в личку больше не присылаю. Вернуть — <code>/ask</code>."
         )
 
-    # ---------- доска ----------
+    def cmd_admin(self, chat, sender, arg, is_private):
+        if not is_private:
+            self.bot.send_message(chat["chat_id"], "Админ-панель работает только в личке с ботом.")
+            return
+        if not self.is_admin(sender):
+            self.bot.send_message(chat["chat_id"], "Доступ только для администратора.")
+            return
+        self.admin_pending.pop(sender.get("id"), None)
+        self.send_admin_home(chat["chat_id"])
+
+    # ---------- лидерборд и клавиатуры ----------
     def dm_keyboard_for(self, user_id, day):
         profile = self.service.profile(user_id, day)
-        return render.dm_keyboard(day, self.app_url(user_id), states=profile["habits"])
+        return render.dm_keyboard(
+            day,
+            self.app_url(user_id),
+            states=profile["habits"],
+            active_habits=profile["active_habits"],
+            custom=self.custom_emojis(),
+        )
 
     def app_url(self, chat_id=None):
         if not self.webapp_url:
@@ -347,10 +553,16 @@ class BotApp:
         chat_id = chat["chat_id"]
         profiles, day = self.service.chat_profiles(chat_id)
         updated = self.clock(chat["timezone"]).strftime("%H:%M")
+        ce = self.custom_emojis()
         text = render.leaderboard_text(
-            profiles, day, chat["title"], updated_at=updated, ask_hour=chat["ask_hour"]
+            profiles,
+            day,
+            chat["title"],
+            updated_at=updated,
+            ask_hour=chat["ask_hour"],
+            custom=ce,
         )
-        btn = self.app_button(chat_id, is_private=False, text="📊 Мои стрики и лидерборд")
+        btn = self.app_button(chat_id, is_private=False, text="Открыть бота и приложение", custom=ce)
         keyboard = {"inline_keyboard": [[btn]]} if btn else None
         return text, keyboard
 
@@ -362,6 +574,7 @@ class BotApp:
         self.store.mark_board(chat_id, day)
 
     def refresh_pins(self, chat_ids):
+        refreshed = 0
         for chat_id in chat_ids:
             chat = self.store.chat(chat_id)
             if not chat or not chat["pin_message_id"]:
@@ -371,9 +584,15 @@ class BotApp:
             text, keyboard = self.leaderboard_payload(chat)
             try:
                 self.bot.edit_message(chat_id, chat["pin_message_id"], text, keyboard=keyboard)
+                refreshed += 1
             except ApiError as error:
                 if "message is not modified" not in (error.description or ""):
                     print(f"пин {chat_id}: {error.description}")
+        return refreshed
+
+    def refresh_all_pins(self):
+        group_ids = [c["chat_id"] for c in self.store.chats() if c["is_group"]]
+        return self.refresh_pins(group_ids)
 
     # ---------- кнопки ----------
     def on_callback(self, query):
@@ -393,8 +612,84 @@ class BotApp:
             )
         elif data.startswith("d:"):
             self.on_dm_answer(query, data, message, chat_id, sender)
+        elif data.startswith("mode:"):
+            self.on_mode_callback(query, data, message, chat_id, sender)
+        elif data.startswith("me:"):
+            self.on_me_callback(query, data, message, chat_id, sender)
+        elif data.startswith("adm:"):
+            self.on_admin_callback(query, data, message, chat_id, sender)
         else:
             self.bot.answer_callback_query(callback_id)
+
+    def on_me_callback(self, query, data, message, chat_id, sender):
+        callback_id = query["id"]
+        user_id = sender.get("id")
+        action = data.split(":", 1)[1]
+        if not user_id or chat_id != user_id:
+            self.bot.answer_callback_query(callback_id)
+            return
+        self.bot.answer_callback_query(callback_id)
+        if action == "status":
+            day = self.service.day_for()
+            profile = self.service.profile(user_id, day, display_name(sender))
+            ce = self.custom_emojis()
+            kb = {
+                "inline_keyboard": [
+                    [
+                        render.btn("Мои привычки", style="primary", icon="gear", custom=ce, callback_data="mode:open"),
+                        render.btn("Отметить сегодня", style="success", icon="fire", custom=ce, callback_data="me:ask"),
+                    ]
+                ]
+            }
+            self.bot.send_message(chat_id, render.status_text(profile, day, custom=ce), keyboard=kb)
+        elif action == "ask":
+            self.send_question(user_id, force=True)
+
+    def on_mode_callback(self, query, data, message, chat_id, sender):
+        callback_id = query["id"]
+        user_id = sender.get("id")
+        if not user_id or chat_id != user_id:
+            self.bot.answer_callback_query(callback_id, "Настрой привычки в личке с ботом.", show_alert=True)
+            return
+        self.store.upsert_user(user_id, display_name(sender), sender.get("username") or "")
+        choice = data.split(":", 1)[1]
+        ce = self.custom_emojis()
+        message_id = message.get("message_id")
+
+        if choice == "open":
+            active = self.store.user_habits(user_id)
+            self.bot.answer_callback_query(callback_id)
+            self.bot.send_message(
+                chat_id,
+                render.mode_text(active, display_name(sender), custom=ce),
+                keyboard=render.mode_keyboard(active, include_back=True, custom=ce),
+            )
+            return
+
+        if choice == "done":
+            self.bot.answer_callback_query(callback_id, "Готово ✅")
+            self.send_help({"chat_id": chat_id, "is_group": 0}, True, sender=sender)
+            return
+
+        chosen = [h for h in choice.split(",") if h in HABITS]
+        if not chosen:
+            self.bot.answer_callback_query(callback_id)
+            return
+        active = self.store.set_user_habits(user_id, chosen)
+        self.refresh_pins([c["chat_id"] for c in self.store.chats_of(user_id)])
+        if message_id:
+            try:
+                self.bot.edit_message(
+                    chat_id,
+                    message_id,
+                    render.mode_text(active, display_name(sender), custom=ce),
+                    keyboard=render.mode_keyboard(active, include_back=True, custom=ce),
+                )
+            except ApiError as error:
+                if "message is not modified" not in (error.description or ""):
+                    print(f"mode {chat_id}: {error.description}")
+        self.try_react(chat_id, message_id, "👍")
+        self.bot.answer_callback_query(callback_id, "Привычки сохранены ✅")
 
     def on_dm_answer(self, query, data, message, chat_id, sender):
         callback_id = query["id"]
@@ -419,10 +714,11 @@ class BotApp:
                 callback_id, "Это вчерашний опрос — свежий придёт по расписанию.", show_alert=True
             )
             return
+        active = self.store.user_habits(user_id)
         changed = []
         try:
             if action in ("all", "none"):
-                for habit in HABITS:
+                for habit in active:
                     self.store.set_status(user_id, habit, day, 1 if action == "all" else 0, "dm")
                     if action == "all":
                         changed.append(habit)
@@ -436,12 +732,14 @@ class BotApp:
                     changed.append(habit)
         except LockedCheck:
             self.bot.answer_callback_query(
-                callback_id, "Сегодня был мат в чате — 🤐 закрыт до завтра.", show_alert=True
+                callback_id, "Сегодня был мат в чате — огонёк закрыт до завтра.", show_alert=True
             )
             return
         self.store.mark_asked(user_id, day)
+        self.store.mark_dm_answered(user_id, day)
+        ce = self.custom_emojis()
         profile = self.service.profile(user_id, day)
-        text = render.dm_answer_text(profile, day)
+        text = render.dm_answer_text(profile, day, custom=ce)
         message_id = message.get("message_id")
         if message_id:
             try:
@@ -453,31 +751,394 @@ class BotApp:
                     print(f"ответ в личке: {error.description}")
         self.bot.answer_callback_query(callback_id, "Записал ✅")
         if message_id:
-            best = max(profile["habits"][habit]["streak"] for habit in HABITS)
-            try:
-                self.bot.set_reaction(chat_id, message_id, render.reaction(best))
-            except ApiError as error:
-                print(f"реакция {chat_id}: {error.description}")
+            best = max((profile["habits"][habit]["streak"] for habit in active), default=0)
+            self.try_react(chat_id, message_id, render.reaction(best))
         self.refresh_pins([chat["chat_id"] for chat in self.store.chats_of(user_id)])
         if changed:
             self.announce(user_id, changed, day)
 
     def announce(self, user_id, habits, day):
-        """Сообщение в чаты: кто продлил огонёк, плюс кубик на вехе."""
+        """Сообщение в чаты: кто продлил огонёк, плюс эффект и кубик на вехе."""
+        ce = self.custom_emojis()
         profile = self.service.profile(user_id, day)
-        text = render.announce_text(profile, habits, day)
+        text = render.announce_text(profile, habits, day, custom=ce)
         for chat in self.store.chats_of(user_id):
             try:
                 self.bot.send_message(chat["chat_id"], text)
             except ApiError as error:
                 print(f"анонс {chat['chat_id']}: {error.description}")
         for habit in habits:
-            if profile["habits"][habit]["streak"] in render.MILESTONES:
+            streak = profile["habits"][habit]["streak"]
+            if streak in render.MILESTONES:
+                try:
+                    self.bot.send_message(
+                        user_id,
+                        f"{render.em('crown', ce)} <b>Новая веха!</b>\n"
+                        f"<blockquote>{render.em(habit, ce)} <b>{render.HABIT_TITLE[habit]}</b> — "
+                        f"уже {render.tiktok_fire(streak, ce)} подряд! Так держать!</blockquote>",
+                        effect_id=EFFECT_PARTY if streak >= 7 else EFFECT_FIRE,
+                    )
+                except ApiError as error:
+                    print(f"веха {user_id}: {error.description}")
                 try:
                     self.bot.send_dice(user_id)
                 except ApiError as error:
                     print(f"кубик {user_id}: {error.description}")
                 break
+
+    # ---------- админ-панель ----------
+    def send_admin_home(self, chat_id, message_id=None):
+        ce = self.custom_emojis()
+        users_count = len(self.store.all_users())
+        chats_count = sum(1 for c in self.store.chats() if c["is_group"])
+        text = render.admin_home_text(users_count, chats_count, len(ce), custom=ce)
+        kb = render.admin_home_keyboard(custom=ce)
+        if message_id:
+            try:
+                self.bot.edit_message(chat_id, message_id, text, keyboard=kb)
+                return
+            except ApiError:
+                pass
+        self.bot.send_message(chat_id, text, keyboard=kb)
+
+    def send_admin_users(self, chat_id, page=0, message_id=None):
+        ce = self.custom_emojis()
+        day = self.service.day_for()
+        all_rows = self.store.all_users()
+        total = len(all_rows)
+        pages = max(1, math.ceil(total / ADMIN_PAGE_SIZE))
+        page = max(0, min(page, pages - 1))
+        chunk = all_rows[page * ADMIN_PAGE_SIZE : (page + 1) * ADMIN_PAGE_SIZE]
+        profiles = [self.service.profile(row["user_id"], day, row["name"]) for row in chunk]
+        text = render.admin_users_text(total, page, pages, custom=ce)
+        kb = render.admin_users_keyboard(profiles, page, pages, custom=ce)
+        if message_id:
+            try:
+                self.bot.edit_message(chat_id, message_id, text, keyboard=kb)
+                return
+            except ApiError:
+                pass
+        self.bot.send_message(chat_id, text, keyboard=kb)
+
+    def send_admin_user(self, chat_id, target_id, message_id=None, notice=""):
+        ce = self.custom_emojis()
+        day = self.service.day_for()
+        profile = self.service.profile(target_id, day)
+        chats = self.store.chats_of(target_id)
+        text = render.admin_user_text(profile, chats, custom=ce)
+        if notice:
+            text = notice + "\n\n" + text
+        kb = render.admin_user_keyboard(
+            target_id, blocked_mat=profile["habits"]["mat"]["blocked"], custom=ce
+        )
+        if message_id:
+            try:
+                self.bot.edit_message(chat_id, message_id, text, keyboard=kb)
+                return
+            except ApiError:
+                pass
+        self.bot.send_message(chat_id, text, keyboard=kb)
+
+    def on_admin_callback(self, query, data, message, chat_id, sender):
+        callback_id = query["id"]
+        if not self.is_admin(sender):
+            self.bot.answer_callback_query(callback_id, "Доступ только для администратора.", show_alert=True)
+            return
+        admin_id = sender["id"]
+        message_id = message.get("message_id")
+        parts = data.split(":")
+        action = parts[1] if len(parts) > 1 else "home"
+        ce = self.custom_emojis()
+        day = self.service.day_for()
+
+        if action == "home":
+            self.admin_pending.pop(admin_id, None)
+            self.bot.answer_callback_query(callback_id)
+            self.send_admin_home(chat_id, message_id)
+            return
+
+        if action == "users":
+            page = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+            self.bot.answer_callback_query(callback_id)
+            self.send_admin_users(chat_id, page, message_id)
+            return
+
+        if action == "u" and len(parts) > 2:
+            target_id = int(parts[2])
+            self.admin_pending.pop(admin_id, None)
+            self.bot.answer_callback_query(callback_id)
+            self.send_admin_user(chat_id, target_id, message_id)
+            return
+
+        if action == "pick" and len(parts) > 3:
+            target_id, habit = int(parts[2]), parts[3]
+            if habit not in HABITS:
+                self.bot.answer_callback_query(callback_id)
+                return
+            profile = self.service.profile(target_id, day)
+            self.bot.answer_callback_query(callback_id)
+            self.bot.edit_message(
+                chat_id,
+                message_id,
+                render.admin_pick_streak_text(profile, habit, custom=ce),
+                keyboard=render.admin_pick_streak_keyboard(target_id, habit, custom=ce),
+            )
+            return
+
+        if action == "set" and len(parts) > 4:
+            target_id, habit, days_count = int(parts[2]), parts[3], int(parts[4])
+            if habit not in HABITS:
+                self.bot.answer_callback_query(callback_id)
+                return
+            self.store.set_streak(target_id, habit, days_count, day)
+            self.refresh_all_pins()
+            user = self.store.user(target_id)
+            name = esc(user["name"] if user else str(target_id))
+            notice = (
+                f"{render.em('check', ce)} Игроку <b>{name}</b> (<code>{target_id}</code>) "
+                f"установлен огонёк <b>{render.HABIT_TITLE[habit]}</b>: {render.tiktok_fire(days_count, ce)}."
+            )
+            self.bot.answer_callback_query(callback_id, f"Установлено: {days_count} дн. ✅")
+            self.try_react(chat_id, message_id, "✅")
+            self.send_admin_user(chat_id, target_id, message_id, notice=notice)
+            return
+
+        if action == "input" and len(parts) > 3:
+            target_id, habit = int(parts[2]), parts[3]
+            self.admin_pending[admin_id] = {"kind": "streak", "target_id": target_id, "habit": habit}
+            self.bot.answer_callback_query(callback_id)
+            self.bot.send_message(
+                chat_id,
+                f"{render.em('gear', ce)} Отправь число дней для <b>{render.HABIT_TITLE.get(habit, habit)}</b> "
+                f"(игрок <code>{target_id}</code>), например <code>5</code> или <code>0</code>.\n"
+                "<i>Для отмены напиши</i> <code>/cancel</code>.",
+            )
+            return
+
+        if action == "del" and len(parts) > 3:
+            target_id, which = int(parts[2]), parts[3]
+            if which == "all":
+                self.store.clear_streak(target_id)
+                what = "все огоньки"
+            elif which in HABITS:
+                self.store.clear_streak(target_id, which)
+                what = f"огонёк «{render.HABIT_TITLE[which]}»"
+            else:
+                self.bot.answer_callback_query(callback_id)
+                return
+            self.refresh_all_pins()
+            user = self.store.user(target_id)
+            name = esc(user["name"] if user else str(target_id))
+            notice = (
+                f"{render.em('check', ce)} У игрока <b>{name}</b> (<code>{target_id}</code>) "
+                f"удалены {what}. <i>Лидерборды обновлены.</i>"
+            )
+            self.bot.answer_callback_query(callback_id, "Удалено ✅")
+            self.send_admin_user(chat_id, target_id, message_id, notice=notice)
+            return
+
+        if action == "block" and len(parts) > 3:
+            target_id, flag = int(parts[2]), parts[3] == "1"
+            if flag:
+                self.store.block(target_id, "mat", day)
+                notice = f"🚫 Игроку <code>{target_id}</code> выставлен блок за мат на сегодня."
+            else:
+                self.store.unblock(target_id, "mat", day)
+                notice = f"{render.em('check', ce)} С игрока <code>{target_id}</code> снят блок за мат."
+            self.refresh_all_pins()
+            self.bot.answer_callback_query(callback_id, "Обновлено ✅")
+            self.send_admin_user(chat_id, target_id, message_id, notice=notice)
+            return
+
+        if action == "mode" and len(parts) > 3:
+            target_id = int(parts[2])
+            chosen = [h for h in parts[3].split(",") if h in HABITS]
+            if chosen:
+                active = self.store.set_user_habits(target_id, chosen)
+                self.refresh_all_pins()
+                notice = (
+                    f"{render.em('check', ce)} Игроку <code>{target_id}</code> изменён режим: "
+                    f"{render.habits_summary(active, ce)}."
+                )
+                self.bot.answer_callback_query(callback_id, "Режим обновлён ✅")
+                self.send_admin_user(chat_id, target_id, message_id, notice=notice)
+            else:
+                self.bot.answer_callback_query(callback_id)
+            return
+
+        if action == "refresh":
+            count = self.refresh_all_pins()
+            self.bot.answer_callback_query(callback_id, f"Обновлено закрепов: {count} ✅", show_alert=True)
+            return
+
+        if action == "askall":
+            sent = 0
+            seen = set()
+            for group in self.store.chats():
+                if not group["is_group"]:
+                    continue
+                for member in self.store.members(group["chat_id"]):
+                    uid = member["user_id"]
+                    if uid in seen or not member["dm"]:
+                        continue
+                    seen.add(uid)
+                    try:
+                        self.send_question(uid, force=True)
+                        sent += 1
+                    except ApiError:
+                        pass
+            self.bot.answer_callback_query(callback_id, f"Опрос отправлен: {sent} чел. ✅", show_alert=True)
+            return
+
+        if action == "chats":
+            groups = [c for c in self.store.chats() if c["is_group"]]
+            self.bot.answer_callback_query(callback_id)
+            self.bot.edit_message(
+                chat_id,
+                message_id,
+                render.admin_chats_text(groups, self.store, custom=ce),
+                keyboard={"inline_keyboard": [[render.btn("В меню админа", callback_data="adm:home")]]},
+            )
+            return
+
+        if action == "broadcast":
+            self.admin_pending[admin_id] = {"kind": "broadcast"}
+            self.bot.answer_callback_query(callback_id)
+            self.bot.send_message(
+                chat_id,
+                f"{render.em('spark', ce)} <b>Объявление во все чаты</b>\n"
+                "<i>Отправь текст следующим сообщением — бот разошлёт его во все подключённые группы.</i>\n"
+                "<i>Для отмены:</i> <code>/cancel</code>",
+            )
+            return
+
+        if action == "emojis":
+            self.admin_pending.pop(admin_id, None)
+            self.bot.answer_callback_query(callback_id)
+            self.bot.edit_message(
+                chat_id,
+                message_id,
+                render.admin_emojis_text(ce),
+                keyboard=render.admin_emojis_keyboard(ce),
+            )
+            return
+
+        if action == "em" and len(parts) > 2:
+            slot = parts[2]
+            if slot not in render.EMOJI_SLOTS:
+                self.bot.answer_callback_query(callback_id)
+                return
+            self.admin_pending[admin_id] = {"kind": "emoji", "slot": slot}
+            self.bot.answer_callback_query(callback_id)
+            _, desc = render.EMOJI_SLOTS[slot]
+            self.bot.send_message(
+                chat_id,
+                f"{render.em('spark', ce)} <b>Премиум-эмодзи · {desc}</b>\n\n"
+                "<blockquote>Отправь в ответ <b>один премиум-эмодзи</b> из любого своего пака (или его числовой <code>custom_emoji_id</code>).\n"
+                "<i>Чтобы вернуть обычный эмодзи — напиши</i> <code>сброс</code>. <i>Отмена:</i> <code>/cancel</code>.</blockquote>",
+            )
+            return
+
+        if action == "emreset":
+            self.store.clear_custom_emojis()
+            self.refresh_all_pins()
+            ce = self.custom_emojis()
+            self.bot.answer_callback_query(callback_id, "Эмодзи сброшены на обычные ✅")
+            self.bot.edit_message(
+                chat_id,
+                message_id,
+                render.admin_emojis_text(ce),
+                keyboard=render.admin_emojis_keyboard(ce),
+            )
+            return
+
+        self.bot.answer_callback_query(callback_id)
+
+    def handle_admin_input(self, admin_id, chat_id, message):
+        task = self.admin_pending.get(admin_id)
+        if not task:
+            return
+        text = (message.get("text") or "").strip()
+        ce = self.custom_emojis()
+        kind = task["kind"]
+
+        if kind == "streak":
+            if not text.isdigit() or int(text) > 3650:
+                self.bot.send_message(
+                    chat_id, "Введи целое число от <code>0</code> до <code>3650</code> (или <code>/cancel</code>)."
+                )
+                return
+            days_count = int(text)
+            target_id = task["target_id"]
+            habit = task["habit"]
+            day = self.service.day_for()
+            self.store.set_streak(target_id, habit, days_count, day)
+            self.admin_pending.pop(admin_id, None)
+            self.refresh_all_pins()
+            user = self.store.user(target_id)
+            name = esc(user["name"] if user else str(target_id))
+            notice = (
+                f"{render.em('check', ce)} Игроку <b>{name}</b> (<code>{target_id}</code>) "
+                f"установлен огонёк <b>{render.HABIT_TITLE[habit]}</b>: {render.tiktok_fire(days_count, ce)}."
+            )
+            self.send_admin_user(chat_id, target_id, notice=notice)
+            return
+
+        if kind == "broadcast":
+            self.admin_pending.pop(admin_id, None)
+            groups = [c for c in self.store.chats() if c["is_group"]]
+            sent = 0
+            formatted = f"{render.em('spark', ce)} <b>{render.BRAND}</b>\n\n<blockquote>{esc(text)}</blockquote>"
+            for group in groups:
+                try:
+                    self.bot.send_message(group["chat_id"], formatted)
+                    sent += 1
+                except ApiError as error:
+                    print(f"рассылка {group['chat_id']}: {error.description}")
+            self.bot.send_message(
+                chat_id,
+                f"{render.em('check', ce)} Объявление отправлено в <b>{sent}</b> из {len(groups)} чатов.",
+                keyboard={"inline_keyboard": [[render.btn("В меню админа", callback_data="adm:home")]]},
+            )
+            return
+
+        if kind == "emoji":
+            slot = task["slot"]
+            if text.lower() in ("сброс", "reset", "0", "-"):
+                self.store.clear_custom_emojis(slot)
+                self.admin_pending.pop(admin_id, None)
+                self.refresh_all_pins()
+                ce = self.custom_emojis()
+                self.bot.send_message(
+                    chat_id,
+                    f"{render.em('check', ce)} Слот <code>{slot}</code> сброшен на обычный эмодзи.",
+                    keyboard=render.admin_emojis_keyboard(ce),
+                )
+                return
+            entities = message.get("entities") or []
+            emoji_id = next(
+                (ent.get("custom_emoji_id") for ent in entities if ent.get("type") == "custom_emoji" and ent.get("custom_emoji_id")),
+                None,
+            )
+            if not emoji_id and text.isdigit() and len(text) >= 10:
+                emoji_id = text
+            if not emoji_id:
+                self.bot.send_message(
+                    chat_id,
+                    "Не нашёл премиум-эмодзи в сообщении. Отправь именно анимированный/премиум эмодзи из пака или его числовой ID (или <code>/cancel</code>).",
+                )
+                return
+            self.store.set_custom_emoji(slot, emoji_id)
+            self.admin_pending.pop(admin_id, None)
+            self.refresh_all_pins()
+            ce = self.custom_emojis()
+            self.bot.send_message(
+                chat_id,
+                f"{render.em('check', ce)} Премиум-эмодзи для <b>{render.EMOJI_SLOTS[slot][1]}</b> сохранён: "
+                f"{render.em(slot, ce)} (<code>{esc(emoji_id)}</code>).",
+                keyboard=render.admin_emojis_keyboard(ce),
+            )
+            return
 
     # ---------- личка ----------
     def send_question(self, user_id, force=False):
@@ -489,7 +1150,7 @@ class BotApp:
         chats = self.store.chats_of(user_id)
         if not chats:
             self.bot.send_message(
-                user_id, "Ты пока не в игре: добавь меня в чат друзей и напиши там /join."
+                user_id, "Ты пока не в игре: добавь меня в чат друзей и напиши там <code>/join</code>."
             )
             return
         tz = chats[0]["timezone"]
@@ -498,21 +1159,31 @@ class BotApp:
             return
         if self.store.last_answer(user_id) == day and not force:
             return
+        ce = self.custom_emojis()
+        profile = self.service.profile(user_id, day, user["name"])
         keyboard = self.dm_keyboard_for(user_id, day)
         self.bot.send_message(
             user_id,
-            render.dm_question(day, user["name"]),
+            render.dm_question(
+                day,
+                user["name"],
+                active_habits=profile["active_habits"],
+                states=profile["habits"],
+                custom=ce,
+            ),
             keyboard=keyboard,
         )
         self.store.mark_asked(user_id, day)
 
     # ---------- мат ----------
-    def watch_mat(self, chat, sender, text):
+    def watch_mat(self, chat, sender, text, message_id=None):
         chat_id = chat["chat_id"]
         user_id = sender.get("id")
         if not text or not user_id or not chat["mat_watch"]:
             return
         if not self.store.is_member(chat_id, user_id):
+            return
+        if "mat" not in self.store.user_habits(user_id):
             return
         day = self.service.day_for(chat)
         if self.store.is_blocked(user_id, "mat", day):
@@ -520,11 +1191,13 @@ class BotApp:
         if not MAT_RE.search(text):
             return
         self.store.block(user_id, "mat", day, chat_id)
+        self.try_react(chat_id, message_id, "😱")
+        ce = self.custom_emojis()
         name = esc(display_name(sender))
         self.bot.send_message(
             chat_id,
-            f"🚫🔥 {name}, мат в чате — огонёк «без мата» сгорел, счёт с завтрашнего дня.\n"
-            f"<i>Отключить: /matwatch off</i>",
+            f"🚫 <b>{name}</b>, <i>мат в чате!</i>\n"
+            f"<blockquote>{render.em('mat', ce)} Огонёк <b>«Без мата»</b> сгорел — новая серия начнётся завтра.</blockquote>",
         )
         self.refresh_pins([chat_id])
 
@@ -554,6 +1227,7 @@ class BotApp:
         if stage is None:
             return
         day = logic.day_str(local.date())
+        ce = self.custom_emojis()
         for member in self.store.members(chat["chat_id"]):
             if not member["dm"]:
                 continue
@@ -565,7 +1239,7 @@ class BotApp:
             try:
                 self.bot.send_message(
                     user_id,
-                    render.remind_text(stage, day, member["name"]),
+                    render.remind_text(stage, day, member["name"], custom=ce),
                     keyboard=self.dm_keyboard_for(user_id, day),
                 )
                 self.store.mark_reminded(user_id, day, stage)
@@ -581,6 +1255,7 @@ class BotApp:
             return
         today = logic.day_str(local.date())
         yesterday = logic.day_str(local.date() - timedelta(days=1))
+        ce = self.custom_emojis()
         for member in self.store.members(chat["chat_id"]):
             user_id = member["user_id"]
             if self.store.was_loss(user_id, today):
@@ -588,13 +1263,14 @@ class BotApp:
             if self.store.marked_any(user_id, yesterday):
                 continue
             profile = self.service.profile(user_id, today, member["name"])
-            best = max(profile["habits"][habit]["best"] for habit in HABITS)
+            active = profile["active_habits"]
+            best = max((profile["habits"][habit]["best"] for habit in active), default=0)
             if best < 1:
                 continue
             try:
                 self.bot.send_message(
                     user_id,
-                    render.streak_lost_text(member["name"], best, today),
+                    render.streak_lost_text(member["name"], best, today, custom=ce),
                     keyboard=self.dm_keyboard_for(user_id, today),
                 )
                 self.store.mark_loss(user_id, today)

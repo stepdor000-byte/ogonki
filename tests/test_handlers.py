@@ -41,8 +41,8 @@ class FakeBot:
     def get_me(self):
         return {"username": "test_bot", "id": 1}
 
-    def send_message(self, chat_id, text, keyboard=None):
-        self.sent.append({"chat_id": chat_id, "text": text, "keyboard": keyboard})
+    def send_message(self, chat_id, text, keyboard=None, effect_id=None):
+        self.sent.append({"chat_id": chat_id, "text": text, "keyboard": keyboard, "effect_id": effect_id})
         return {"message_id": 500 + len(self.sent)}
 
     def edit_message(self, chat_id, message_id, text, keyboard=None):
@@ -109,7 +109,11 @@ def test_join_announces_and_posts_leaderboard(env):
     texts = " ".join(item["text"] for item in bot.sent)
     assert "в игре" in texts
     board = bot.sent[-1]
-    assert "ЛИДЕРБОРД" in board["text"]
+    assert "общий лидерборд" in board["text"]
+    assert "Правильное питание" in board["text"]
+    assert "Без мата" in board["text"]
+    assert "27.11" not in board["text"]
+    assert "всего" not in board["text"]
     buttons = [btn for row in board["keyboard"]["inline_keyboard"] for btn in row]
     assert buttons[0]["url"] == "https://t.me/test_bot?start=app"
     assert not any("web_app" in btn for btn in buttons)
@@ -143,7 +147,7 @@ def test_streak_is_shared_between_chats(env):
     app.handle(dm_press(7, f"d:mat+:{DAY}"))
     app.handle(message(7, "/checkin", chat=OTHER))
 
-    assert "🔥 1" in bot.sent[-1]["text"]
+    assert "🔥 <b>1</b>" in bot.sent[-1]["text"]
 
 
 def test_dm_mark_shows_card_in_chat_and_toggles(env):
@@ -153,27 +157,27 @@ def test_dm_mark_shows_card_in_chat_and_toggles(env):
     app.handle(dm_press(7, f"d:mat+:{DAY}"))
 
     assert store.streak_days(7, "mat") == {DAY}
-    assert "🔥 1" in bot.edits[-1]["text"]
+    assert "🔥 <b>1</b>" in bot.edits[-1]["text"]
     card = bot.sent[-1]
     assert len(bot.sent) == before + 1
     assert card["chat_id"] == CHAT["id"]
-    assert "стрик отмечен" in card["text"]
+    assert "продлила огонёк" in card["text"]
     assert "<b>Миша</b>" in card["text"]
-    assert "🤐 🔥 1" in card["text"]
+    assert "🔥 <b>1</b>" in card["text"]
 
     app.handle(dm_press(7, f"d:mat-:{DAY}"))
     assert store.streak_days(7, "mat") == set()
-    assert "🤐 маты — ⬜" in bot.edits[-1]["text"]
+    assert "не отмечено" in bot.edits[-1]["text"]
 
 
 def test_dm_answer_goes_only_to_private_chat(env):
     store, bot, app, _ = env
     app.handle(message(7, "/join"))
     app.handle(private(7, "/ask"))
-    app.handle(press(7, f"d:all:{DAY}", {"id": 7, "type": "private"}, start=91))
+    app.handle(press(7, f"d:mat+:{DAY}", {"id": 7, "type": "private"}, start=91))
 
     assert bot.sent[-1]["chat_id"] == CHAT["id"]
-    assert "стрик отмечен" in bot.sent[-1]["text"]
+    assert "продлила огонёк" in bot.sent[-1]["text"]
     assert all("callback_data\": \"t:" not in str(item.get("keyboard")) for item in bot.sent)
 
 
@@ -182,13 +186,13 @@ def test_pin_command_pins_leaderboard_and_keeps_it_fresh(env):
     app.handle(message(7, "/join"))
     app.handle(message(7, "/pin"))
 
-    assert any("ЛИДЕРБОРД" in item["text"] for item in bot.sent)
+    assert any("общий лидерборд" in item["text"] for item in bot.sent)
     pinned_id = store.chat(CHAT["id"])["pin_message_id"]
     assert bot.pins and bot.pins[-1][1] == pinned_id
 
     app.handle(dm_press(7, f"d:pp+:{DAY}"))
     assert bot.edits[-1]["message_id"] == pinned_id
-    assert "🥦" in bot.edits[-1]["text"]
+    assert "🥑" in bot.edits[-1]["text"]
 
 
 def test_mat_watch_burns_fire_and_locks_the_day(env):
@@ -228,7 +232,10 @@ def test_private_ask_creates_question_with_buttons(env):
         for b in row
         if "callback_data" in b
     ]
-    assert f"d:all:{DAY}" in actions
+    assert f"d:all:{DAY}" not in actions
+    assert f"d:mat+:{DAY}" in actions
+    assert f"d:pp+:{DAY}" in actions
+    assert f"d:none:{DAY}" in actions
     assert any("web_app" in b for row in question["keyboard"]["inline_keyboard"] for b in row)
 
 
@@ -236,11 +243,12 @@ def test_private_answer_marks_both_habits(env):
     store, bot, app, _ = env
     app.handle(message(7, "/join"))
     app.handle(private(7, "/ask"))
-    app.handle(press(7, f"d:all:{DAY}", {"id": 7, "type": "private"}, start=91))
+    app.handle(press(7, f"d:mat+:{DAY}", {"id": 7, "type": "private"}, start=91))
+    app.handle(press(7, f"d:pp+:{DAY}", {"id": 7, "type": "private"}, start=91))
 
     assert store.streak_days(7, "mat") == {DAY}
     assert store.streak_days(7, "pp") == {DAY}
-    assert "🔥 1 <i>✅</i>" in bot.edits[-1]["text"]
+    assert "🔥 <b>1</b>" in bot.edits[-1]["text"]
 
 
 def test_private_partial_answer(env):
@@ -310,7 +318,7 @@ def test_command_aliases_map_to_same_action(env):
     assert store.is_member(CHAT["id"], 7)
     app.handle(dm_press(7, f"d:mat+:{DAY}"))
     app.handle(message(7, "/стрик"))
-    assert "без мата" in bot.sent[-1]["text"]
+    assert "Без мата" in bot.sent[-1]["text"]
 
 
 def test_unknown_command_is_ignored(env):
@@ -352,8 +360,8 @@ def test_dm_answer_announces_in_chat_and_dices_on_milestone(env):
     app.handle(press(7, f"d:mat+:{DAY}", chat={"id": 7, "type": "private"}, start=1))
 
     chat_texts = [item["text"] for item in bot.sent if item["chat_id"] == CHAT["id"]]
-    assert any("стрик отмечен" in text for text in chat_texts)
-    assert any("🔥 3" in text for text in chat_texts)
+    assert any("продлила огонёк" in text for text in chat_texts)
+    assert any("🔥 <b>3</b>" in text for text in chat_texts)
     assert bot.dices and bot.dices[-1]["chat_id"] == 7
 
 def test_reminder_at_2045_sent_once(env):
@@ -465,3 +473,117 @@ def test_set_reaction_sends_valid_telegram_payload():
             },
         )
     ]
+
+
+def test_send_message_falls_back_when_custom_emoji_rejected():
+    from streakbot.telegram import ApiError
+
+    calls = []
+    bot = Bot("123:token")
+
+    def fake_call(method, params=None, timeout=None):
+        calls.append((method, params))
+        if len(calls) == 1:
+            raise ApiError("sendMessage", "Bad Request: BUTTON_ICON_CUSTOM_EMOJI_INVALID", 400)
+        return {"message_id": 1}
+
+    bot.call = fake_call
+    bot.send_message(
+        7,
+        '<tg-emoji emoji-id="123">🔥</tg-emoji> Привет',
+        keyboard={"inline_keyboard": [[{"text": "Go", "icon_custom_emoji_id": "123", "callback_data": "x"}]]},
+        effect_id="5104841245755180586",
+    )
+    assert len(calls) == 2
+    assert calls[1][1]["text"] == "🔥 Привет"
+    assert "icon_custom_emoji_id" not in calls[1][1]["reply_markup"]["inline_keyboard"][0][0]
+    assert "message_effect_id" not in calls[1][1]
+
+
+def test_habit_mode_filters_dm_questions_and_mat_watch(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join", "Ульяна"))
+    app.handle(dm_press(7, "mode:pp"))
+    assert store.user_habits(7) == ("pp",)
+
+    app.handle(private(7, "/ask", "Ульяна"))
+    actions = [
+        b["callback_data"]
+        for row in bot.sent[-1]["keyboard"]["inline_keyboard"]
+        for b in row
+        if "callback_data" in b
+    ]
+    assert f"d:pp+:{DAY}" in actions
+    assert f"d:mat+:{DAY}" not in actions
+
+    # Поскольку у игрока только ПП, мат в чате не должен блокировать
+    before = len(bot.sent)
+    app.handle(message(7, "ну бля", "Ульяна"))
+    assert len(bot.sent) == before
+    assert not store.is_blocked(7, "mat", DAY)
+
+
+def test_none_answer_stops_reminders(env):
+    store, bot, app, clock = env
+    app.handle(message(7, "/join"))
+    app.handle(private(7, "/start"))
+    app.handle(dm_press(7, f"d:none:{DAY}"))
+    chat = store.chats()[0]
+    clock.hour, clock.minute = 20, 45
+    before = len(bot.sent)
+    app.tick_reminders(chat)
+    assert len(bot.sent) == before
+
+
+def test_admin_panel_set_streak_delete_and_emojis():
+    store = Storage(":memory:")
+    bot = FakeBot()
+    clock = Clock()
+    service = Service(store, clock=clock)
+    app = BotApp(
+        store,
+        bot,
+        service=service,
+        webapp_url="https://app.example/",
+        clock=clock,
+        admin_ids={100},
+        admin_usernames={"boss"},
+    )
+    app.handle(message(7, "/join", "Вера"))
+    app.handle(message(7, "/pin", "Вера"))
+
+    # Обычный пользователь не проходит в админку
+    app.handle(private(7, "/admin", "Вера"))
+    assert "только для администратора" in bot.sent[-1]["text"]
+
+    # Админ открывает панель и ставит Вере 5 дней ПП
+    app.handle(private(100, "/admin", "Админ"))
+    assert "Админ-панель" in bot.sent[-1]["text"]
+    app.handle(press(100, "adm:set:7:pp:5", {"id": 100, "type": "private"}, start=50))
+    assert service.habit_state(7, "pp", DAY)["streak"] == 5
+
+    # Админ вводит произвольное число (12 дней) по Матам
+    app.handle(press(100, "adm:input:7:mat", {"id": 100, "type": "private"}, start=50))
+    app.handle(private(100, "12", "Админ"))
+    assert service.habit_state(7, "mat", DAY)["streak"] == 12
+
+    # Админ удаляет огонёк ПП
+    app.handle(press(100, "adm:del:7:pp", {"id": 100, "type": "private"}, start=50))
+    assert service.habit_state(7, "pp", DAY)["streak"] == 0
+    assert service.habit_state(7, "mat", DAY)["streak"] == 12
+
+    # Админ сохраняет премиум-эмодзи из entities
+    app.handle(press(100, "adm:em:fire", {"id": 100, "type": "private"}, start=50))
+    app.handle(
+        {
+            "update_id": 99,
+            "message": {
+                "message_id": 88,
+                "chat": {"id": 100, "type": "private"},
+                "from": {"id": 100, "first_name": "Админ"},
+                "text": "🔥",
+                "entities": [{"type": "custom_emoji", "offset": 0, "length": 2, "custom_emoji_id": "5368324170671202286"}],
+            },
+        }
+    )
+    assert store.custom_emojis()["fire"] == "5368324170671202286"

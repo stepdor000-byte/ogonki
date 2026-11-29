@@ -395,10 +395,8 @@ body {
 .board { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .board li {
   display: grid;
-  grid-template-columns: 34px 1fr auto;
-  grid-template-areas:
-    "medal who score"
-    "medal split split";
+  grid-template-columns: 32px 1fr auto;
+  grid-template-areas: "medal who score";
   gap: 4px 10px;
   align-items: center;
   padding: 12px 14px;
@@ -409,14 +407,44 @@ body {
   animation-delay: calc(var(--i, 0) * 60ms);
 }
 .board li.is-me { border-color: rgba(255, 194, 71, 0.45); background: linear-gradient(120deg, rgba(255, 194, 71, 0.14), rgba(255, 255, 255, 0.03)); }
-.board li:first-child:not(.empty) {
+.board li.is-leader {
   background: linear-gradient(120deg, rgba(255, 194, 71, 0.2), rgba(255, 47, 75, 0.08));
   border-color: rgba(255, 194, 71, 0.4);
 }
-.board .medal { grid-area: medal; font-size: 19px; text-align: center; }
+.board .medal { grid-area: medal; font-size: 16px; font-weight: 700; color: var(--muted); text-align: center; }
 .board .who { grid-area: who; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board .who em { font-style: normal; color: var(--fire-a); font-size: 11px; }
-.board .score { grid-area: score; font-size: 20px; font-weight: 800; }
+.board .score { grid-area: score; font-size: 17px; font-weight: 800; }
+.board .score-fire { display: inline-flex; align-items: center; gap: 3px; color: var(--fire-a); }
+.board .score-fire b { color: var(--text); }
+.board .score-dash { color: var(--muted); font-weight: 500; }
+.board .score-blocked { color: #ff8494; font-size: 12px; font-weight: 700; }
+
+/* ---------- переключатель режима привычек ---------- */
+.mode-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.mode-btn {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: all 200ms ease;
+}
+.mode-btn.is-active {
+  color: #1a1206;
+  background: linear-gradient(135deg, var(--fire-a), var(--fire-b));
+  border-color: transparent;
+  box-shadow: 0 8px 18px rgba(255, 120, 60, 0.26);
+}
 .board .score small { margin-left: 1px; font-size: 12px; }
 .board .split { grid-area: split; display: flex; gap: 6px; }
 .board .h-pill {

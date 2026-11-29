@@ -35,7 +35,7 @@
     <span class="brand-logo" aria-hidden="true"><img src="logo.svg" alt=""></span>
     <span class="brand-name"><span class="brand-a">Жирмакс</span><span class="brand-b">Discipline</span></span>
   </div>
-  <span class="brand-chip" aria-label="отметок сегодня">🔥 <b id="brand-done">0</b>/2</span>
+  <span class="brand-chip" aria-label="отметок сегодня">🔥 <b id="brand-done">0</b>/<span id="brand-total">2</span></span>
 </header>
 
 <main class="screens" id="screens">
@@ -43,15 +43,24 @@
   <section class="screen" data-screen="board">
     <header class="screen-head">
       <h1>Лидерборд</h1>
-      <p class="sub" id="board-date">сегодня</p>
+      <p class="sub" id="board-date">общий лидерборд</p>
     </header>
     <div class="tabs" id="tabs"></div>
-    <div class="card">
-      <div class="row between">
-        <h2>🏆 Рейтинг</h2>
-        <span class="chip" id="chat-name">—</span>
+    <div id="boards">
+      <div class="card">
+        <div class="row between">
+          <h2>🥑 Правильное питание</h2>
+          <span class="chip" id="chat-name">—</span>
+        </div>
+        <ol class="board" id="board-pp"></ol>
       </div>
-      <ol class="board" id="board"></ol>
+      <div class="card">
+        <div class="row between">
+          <h2>🫧 Без мата</h2>
+          <span class="chip" id="chat-name-mat">—</span>
+        </div>
+        <ol class="board" id="board-mat"></ol>
+      </div>
     </div>
   </section>
 
@@ -91,6 +100,12 @@
     </div>
 
     <div class="habits" id="habits"></div>
+
+    <div class="mode-bar" id="mode-bar" role="group" aria-label="Режим привычек">
+      <button type="button" class="mode-btn" data-mode="mat,pp">✦ Оба</button>
+      <button type="button" class="mode-btn" data-mode="mat">🫧 Только маты</button>
+      <button type="button" class="mode-btn" data-mode="pp">🥑 Только ПП</button>
+    </div>
 
     <div class="card stats">
       <div class="stat"><b id="stat-best">0</b><span>лучший стрик</span></div>

@@ -86,6 +86,7 @@ class MiniApp:
                 "profile": self.profile_payload(None, 0, 0, 0),
                 "date": None,
                 "total": 0,
+                "active_habits": list(self.store.user_habits(user_id)),
                 "habits": {},
                 "chats": [],
                 "active": None,
@@ -99,8 +100,9 @@ class MiniApp:
         place = next(
             (index for index, item in enumerate(ordered, start=1) if item["user_id"] == user_id), 0
         )
-        best = max((state["best"] for state in profile["habits"].values()), default=0)
-        days = sum(state["days"] for state in profile["habits"].values())
+        active_h = profile["active_habits"]
+        best = max((profile["habits"][h]["best"] for h in active_h), default=0)
+        days = sum(profile["habits"][h]["days"] for h in active_h)
         return {
             "user": {
                 "id": user_id,
@@ -111,6 +113,7 @@ class MiniApp:
             "profile": self.profile_payload(profile, best, days, place, len(ordered)),
             "date": day,
             "total": profile["total"],
+            "active_habits": list(active_h),
             "habits": self.habit_payload(profile),
             "chats": [
                 {
@@ -121,6 +124,7 @@ class MiniApp:
                             "user_id": item["user_id"],
                             "name": item["name"],
                             "total": item["total"],
+                            "active_habits": list(item["active_habits"]),
                             "habits": self.habit_payload(item),
                             "me": item["user_id"] == user_id,
                         }
@@ -198,6 +202,13 @@ class MiniApp:
         if self.pinner:
             self.pinner([chat["chat_id"] for chat in chats])
         return self.state(user_id, active["chat_id"])
+
+    def set_mode(self, user_id, habits, chat_id=None):
+        self.store.set_user_habits(user_id, habits or [])
+        chats = self.store.chats_of(user_id)
+        if self.pinner and chats:
+            self.pinner([chat["chat_id"] for chat in chats])
+        return self.state(user_id, chat_id)
 
 
 def make_handler(miniapp):
@@ -293,7 +304,7 @@ def make_handler(miniapp):
 
         def do_POST(self):
             parsed = urllib.parse.urlparse(self.path)
-            if parsed.path != "/api/mark":
+            if parsed.path not in ("/api/mark", "/api/mode"):
                 self.send_json({"error": "not found"}, 404)
                 return
             user_id = self.user_id(urllib.parse.parse_qs(parsed.query))
@@ -308,13 +319,20 @@ def make_handler(miniapp):
                 return
             try:
                 with miniapp.lock:
-                    state = miniapp.mark(
-                        user_id,
-                        payload.get("habit"),
-                        payload.get("status"),
-                        payload.get("chat_id"),
-                        payload.get("day"),
-                    )
+                    if parsed.path == "/api/mode":
+                        state = miniapp.set_mode(
+                            user_id,
+                            payload.get("habits"),
+                            payload.get("chat_id"),
+                        )
+                    else:
+                        state = miniapp.mark(
+                            user_id,
+                            payload.get("habit"),
+                            payload.get("status"),
+                            payload.get("chat_id"),
+                            payload.get("day"),
+                        )
             except LockedCheck:
                 self.send_json({"error": "locked", "message": "Сегодня был мат — огонёк закрыт"}, 409)
                 return

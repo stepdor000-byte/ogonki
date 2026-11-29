@@ -86,6 +86,13 @@ def test_mark_from_miniapp_refreshes_all_user_chats():
     assert refreshed and set(refreshed[-1]) == {-1001, -1002}
 
 
+def test_mode_from_miniapp_updates_active_habits(app):
+    payload = app.set_mode(7, ["mat"], CHAT)
+    assert payload["active_habits"] == ["mat"]
+    me = next(m for m in payload["chats"][0]["members"] if m["me"])
+    assert me["active_habits"] == ["mat"]
+
+
 def test_mark_rejects_other_day(app):
     with pytest.raises(ValueError):
         app.mark(7, "mat", 1, CHAT, "2020-01-01")

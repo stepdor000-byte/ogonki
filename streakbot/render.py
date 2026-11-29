@@ -2,30 +2,71 @@ import html
 
 from .logic import HABITS
 
-HABIT_EMOJI = {"mat": "🤐", "pp": "🥦"}
-HABIT_NAME = {"mat": "маты", "pp": "пп"}
-HABIT_TITLE = {"mat": "без мата", "pp": "правильное питание"}
-
 BRAND = "ЖирмаксDiscipline"
+
+# Свежие эмодзи по умолчанию (любой слот можно заменить на Telegram Premium emoji в /admin)
+EMOJI_SLOTS = {
+    "spark": ("✦", "Логотип / заголовок"),
+    "fire": ("🔥", "Огонёк стрика"),
+    "pp": ("🥑", "Правильное питание"),
+    "mat": ("🫧", "Без мата"),
+    "crown": ("👑", "Лидер раздела"),
+    "check": ("✅", "Выполнено / успех"),
+    "cross": ("✖️", "Не выполнено / сброс"),
+    "app": ("📱", "Открыть приложение"),
+    "chat": ("💬", "Чаты / добавить в чат"),
+    "gear": ("⚙️", "Мои привычки / настройки"),
+    "shield": ("🛡", "Админ-панель"),
+    "chart": ("📊", "Статистика / стрик"),
+}
+
+HABIT_EMOJI = {"mat": EMOJI_SLOTS["mat"][0], "pp": EMOJI_SLOTS["pp"][0]}
+HABIT_NAME = {"mat": "маты", "pp": "пп"}
+HABIT_TITLE = {"mat": "Без мата", "pp": "Правильное питание"}
+HABIT_SHORT = {"mat": "без мата", "pp": "ПП"}
+
+# Только валидные стандартные реакции Telegram Bot API
 REACTIONS = ("🔥", "❤️", "👍", "💯", "⚡", "🎉", "🤩")
 
-MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
-FIRE = "🔥"
-ANIM = "✨"
-BAR = "▰" * 14
 MILESTONES = (3, 7, 14, 30, 60, 100)
 ACHIEVEMENTS = (
     (3, "🔥", "3 дня подряд"),
-    (7, "🔥", "неделя"),
+    (7, "✨", "неделя"),
     (14, "💥", "две недели"),
     (30, "⚡", "месяц"),
     (60, "💎", "два месяца"),
     (100, "👑", "сто дней"),
 )
 
+# Порядок отображения разделов в лидерборде (как на референсе: сначала ПП, потом Маты)
+BOARD_ORDER = ("pp", "mat")
+
 
 def esc(value):
     return html.escape(str(value), quote=False)
+
+
+def em(slot, custom=None):
+    """Возвращает премиум-эмодзи <tg-emoji>, если ID задан, иначе стандартный эмодзи."""
+    fallback = EMOJI_SLOTS[slot][0]
+    cid = (custom or {}).get(slot)
+    if cid:
+        return f'<tg-emoji emoji-id="{esc(cid)}">{fallback}</tg-emoji>'
+    return fallback
+
+
+def btn(label, style=None, icon=None, custom=None, **extra):
+    """Собирает InlineKeyboardButton с поддержкой style и icon_custom_emoji_id."""
+    cid = (custom or {}).get(icon) if icon else None
+    if cid:
+        button = {"text": label, "icon_custom_emoji_id": str(cid), **extra}
+    elif icon and icon in EMOJI_SLOTS:
+        button = {"text": f"{EMOJI_SLOTS[icon][0]} {label}", **extra}
+    else:
+        button = {"text": label, **extra}
+    if style:
+        button["style"] = style
+    return button
 
 
 def reaction(streak, salt=0):
@@ -53,17 +94,25 @@ def flame(streak):
     return ""
 
 
-def fire_line(streak):
-    """Как в чате у ребят: огонёк и число подряд идущих дней."""
+def tiktok_fire(streak, custom=None):
+    """Огонёк в стиле TikTok: если 0 — прочерк, если 1+ — 🔥 и число дней."""
     if not streak:
-        return "⬜"
-    return f"{FIRE} {streak}"
+        return "<i>—</i>"
+    return f"{em('fire', custom)} <b>{streak}</b>"
 
 
-def state_mark(state):
-    if state["blocked"]:
-        return "🚫"
-    return "✅" if state["status"] else "⬜"
+def fire_line(streak):
+    if not streak:
+        return "—"
+    return f"🔥 {streak}"
+
+
+def state_badge(state, custom=None):
+    if state.get("blocked"):
+        return "🚫 <i>мат в чате</i>"
+    if state.get("status"):
+        return f"{em('check', custom)} <i>выполнено</i>"
+    return "<i>не отмечено</i>"
 
 
 def next_milestone(streak):
@@ -75,190 +124,602 @@ def next_milestone(streak):
 
 def progress_bar(streak):
     target = next_milestone(streak)
-    filled = min(14, round(streak / target * 14)) if target else 0
-    return "▰" * filled + "▱" * (14 - filled)
+    filled = min(10, round(streak / target * 10)) if target else 0
+    return "●" * filled + "○" * (10 - filled)
 
 
-def leaderboard_text(profiles, day, title="", updated_at="", ask_hour=None):
-    head = f"📌 <b>ЛИДЕРБОРД</b> · {short_day(day)}"
+def active_habits_of(profile):
+    raw = profile.get("active_habits")
+    if raw:
+        return tuple(h for h in HABITS if h in raw) or HABITS
+    return HABITS
+
+
+def habits_summary(active, custom=None):
+    parts = [f"{em(h, custom)} <b>{HABIT_TITLE[h]}</b>" for h in active]
+    return "  ·  ".join(parts)
+
+
+# ==================== ЛИДЕРБОРД (ОДИН НА ВСЕ ДНИ, 2 РАЗДЕЛА) ====================
+
+def leaderboard_text(profiles, day=None, title="", updated_at="", ask_hour=None, custom=None):
+    """Полноценный общий лидерборд на все дни с раздельными блоками ПП и Маты."""
+    head = f"{em('spark', custom)} <b>{BRAND}</b>"
+    sub_parts = []
     if title:
-        head += f"\n<i>{esc(title)}</i>"
+        sub_parts.append(esc(title))
+    sub_parts.append("общий лидерборд")
+    lines = [head, f"<i>{' · '.join(sub_parts)}</i>"]
+
     if not profiles:
-        return head + f"\n{BAR}\n\nПока никого. /join — и место в таблице."
-    ordered = sorted(profiles, key=lambda item: (-item["total"], item["name"].lower()))
-    lines = [head, BAR]
-    for place, profile in enumerate(ordered, 1):
-        medal = MEDALS.get(place, f"{place}.")
-        parts = []
-        for habit in HABITS:
-            state = profile["habits"][habit]
-            parts.append(f"{HABIT_EMOJI[habit]} {fire_line(state['streak'])}")
-        lines.append(f"{medal} <b>{esc(profile['name'])}</b> — {FIRE} {profile['total']} всего")
-        lines.append("      " + " · ".join(parts))
-    lines.append(BAR)
+        lines += [
+            "",
+            "<blockquote><i>Пока никого нет в игре.</i>\n"
+            "Напиши <code>/join</code> в чат, выбери привычки и начинай свой огонёк.</blockquote>",
+        ]
+        return "\n".join(lines)
+
+    for habit in BOARD_ORDER:
+        participants = [p for p in profiles if habit in active_habits_of(p)]
+        if not participants:
+            continue
+        ordered = sorted(
+            participants,
+            key=lambda item: (-item["habits"][habit]["streak"], item["name"].lower()),
+        )
+        top_streak = ordered[0]["habits"][habit]["streak"]
+        block = [f"{em(habit, custom)} <b>{HABIT_TITLE[habit]}</b>"]
+        for idx, item in enumerate(ordered):
+            state = item["habits"][habit]
+            streak = state["streak"]
+            if idx == 0 and streak > 0 and streak == top_streak:
+                prefix = em("crown", custom)
+            else:
+                prefix = "·"
+            if state.get("blocked"):
+                val = "🚫 <i>мат</i>"
+            else:
+                val = tiktok_fire(streak, custom)
+            block.append(f"{prefix} <b>{esc(item['name'])}</b> — {val}")
+        lines += ["", "<blockquote>" + "\n".join(block) + "</blockquote>"]
+
     footer = []
     if ask_hour is not None:
-        footer.append(f"опрос в личке в {int(ask_hour):02d}:00")
+        footer.append(f"опрос в {int(ask_hour):02d}:00")
     if updated_at:
         footer.append(f"обновлено {updated_at}")
     if footer:
-        lines.append("<i>" + " · ".join(footer) + "</i>")
+        lines += ["", "<i>" + " · ".join(footer) + "</i>"]
     return "\n".join(lines)
 
 
-def status_text(profile, day):
-    lines = [f"🎯 <b>{esc(profile['name'])}</b> · {short_day(day)}", BAR]
-    for habit in HABITS:
-        state = profile["habits"][habit]
-        lines.append(
-            f"{HABIT_EMOJI[habit]} <b>{HABIT_TITLE[habit]}</b> — {fire_line(state['streak'])}"
-        )
-        lines.append(f"      {progress_bar(state['streak'])}  <i>до {next_milestone(state['streak'])}</i>")
-        lines.append(
-            f"      сегодня {state_mark(state)} · рекорд {state['best']} · дней {state['days']}"
-        )
-    lines.append(BAR)
-    lines.append(f"всего огоньков: <b>{profile['total']}</b>")
+# ==================== ПРИВЕТСТВИЕ И ВЫБОР ПРИВЫЧЕК ====================
+
+def help_text(active_habits=None, in_game=True, custom=None):
+    lines = [
+        f"{em('spark', custom)} <b>{BRAND}</b>",
+        "<i>Трекер дисциплины и огоньков для вашего чата.</i>",
+        "",
+        "<blockquote>"
+        f"{em('pp', custom)} <b>Правильное питание</b> — держишь рацион каждый день\n"
+        f"{em('mat', custom)} <b>Без мата</b> — чисто в речи и в чате\n"
+        f"{em('fire', custom)} <b>Огоньки</b> — растут каждый день, как в TikTok"
+        "</blockquote>",
+        "",
+        f"1. Добавь бота в чат и напиши <code>/join</code>\n"
+        f"2. Выбери, какие привычки тебе считать\n"
+        f"3. Каждый вечер в <code>20:00</code> отмечаешь день в личке — лидерборд в чате обновляется сам",
+    ]
+    if active_habits:
+        lines += ["", f"<i>Сейчас отслеживаешь:</i> {habits_summary(active_habits, custom)}"]
+    if not in_game:
+        lines += ["", "<i>Пока ты не в игре — добавь бота в чат и напиши там</i> <code>/join</code>"]
+    lines += ["", "↓ <b>Выбирай действие ниже</b>"]
     return "\n".join(lines)
 
 
-def dm_question(day, name=""):
+def mode_text(active_habits, name="", first_time=False, custom=None):
     hello = f"{esc(name)}, " if name else ""
+    intro = (
+        f"{hello}выбери, какие огоньки тебе считать:"
+        if first_time
+        else f"{hello}настрой, какие привычки отслеживать:"
+    )
     return (
-        f"🔥 <b>{BRAND} · {short_day(day)}</b>\n\n"
-        f"{hello}отметь, что выполнено сегодня.\n"
-        "🤐 <b>без мата</b> · 🥦 <b>правильное питание</b>\n\n"
-        "<blockquote>Ответ засчитается во всех чатах сразу</blockquote>"
+        f"{em('gear', custom)} <b>Настройка привычек</b>\n"
+        f"<i>{intro}</i>\n\n"
+        "<blockquote>"
+        f"{em('mat', custom)} <b>Без мата</b> — огонёк за чистую речь + авто-контроль в чате\n"
+        f"{em('pp', custom)} <b>Правильное питание</b> — огонёк за каждый день на ПП"
+        "</blockquote>\n\n"
+        f"<i>Сейчас выбрано:</i> {habits_summary(active_habits, custom)}\n"
+        "<i>В опросе и лидерборде будут показываться только выбранные разделы.</i>\n\n"
+        "↓ <b>Нажми нужный режим</b>"
     )
 
 
-def dm_keyboard(day, webapp_url=None, states=None):
-    states = states or {}
-
-    def habit_row(habit, title):
-        state = states.get(habit) or {}
-        if state.get("blocked"):
-            return {
-                "text": f"{HABIT_EMOJI[habit]} {title} — 🚫 мат в чате",
-                "callback_data": f"d:{habit}-:{day}",
-                "style": "danger",
-            }
-        marked = bool(state.get("status"))
-        return {
-            "text": f"{HABIT_EMOJI[habit]} {title} — {'✅' if marked else '⬜'}",
-            "callback_data": f"d:{habit}{'-' if marked else '+'}:{day}",
-            "style": "success" if marked else "primary",
-        }
-
+def mode_keyboard(active_habits, include_back=False, custom=None):
+    cur = set(active_habits)
     rows = [
         [
-            {
-                "text": "✅ Всё выполнено",
-                "callback_data": f"d:all:{day}",
-                "style": "success",
-            }
+            btn(
+                "Маты и ПП" + (" ✓" if cur == {"mat", "pp"} else ""),
+                style="success" if cur == {"mat", "pp"} else "primary",
+                icon="spark",
+                custom=custom,
+                callback_data="mode:mat,pp",
+            )
         ],
-        [habit_row("mat", "Без мата")],
-        [habit_row("pp", "Правильное питание")],
         [
-            {
-                "text": "❌ Ничего не выполнено",
-                "callback_data": f"d:none:{day}",
-                "style": "danger",
-            }
+            btn(
+                "Только без мата" + (" ✓" if cur == {"mat"} else ""),
+                style="success" if cur == {"mat"} else "primary",
+                icon="mat",
+                custom=custom,
+                callback_data="mode:mat",
+            )
+        ],
+        [
+            btn(
+                "Только ПП" + (" ✓" if cur == {"pp"} else ""),
+                style="success" if cur == {"pp"} else "primary",
+                icon="pp",
+                custom=custom,
+                callback_data="mode:pp",
+            )
         ],
     ]
-    if webapp_url:
-        rows.append(
-            [
-                {
-                    "text": "📊 Открыть приложение",
-                    "web_app": {"url": webapp_url},
-                    "style": "primary",
-                }
-            ]
-        )
+    if include_back:
+        rows.append([btn("Готово", callback_data="mode:done", icon="check", custom=custom)])
     return {"inline_keyboard": rows}
 
 
-def dm_answer_text(profile, day, note=""):
-    lines = [f"🔥 <b>{BRAND} · {short_day(day)}</b>", ""]
-    lines.append("Ответ записан, лидерборд обновлён.")
-    for habit in HABITS:
+# ==================== ВЕЧЕРНИЙ ОПРОС В ЛИЧКЕ ====================
+
+def dm_question(day, name="", active_habits=HABITS, states=None, custom=None):
+    hello = f"{esc(name)}, " if name else ""
+    active = tuple(h for h in HABITS if h in (active_habits or HABITS)) or HABITS
+    states = states or {}
+    card_lines = []
+    for habit in active:
+        st = states.get(habit) or {}
+        streak_str = tiktok_fire(st.get("streak", 0), custom) if st.get("streak") else "<i>старт</i>"
+        card_lines.append(f"{em(habit, custom)} <b>{HABIT_TITLE[habit]}</b> · {streak_str}")
+    return (
+        f"{em('fire', custom)} <b>{BRAND}</b> · <code>{short_day(day)}</code>\n"
+        f"<i>{hello}время отметить сегодняшний день.</i>\n\n"
+        "<blockquote>" + "\n".join(card_lines) + "</blockquote>\n\n"
+        "<i>Ответ сразу обновит общий лидерборд в чате.</i>\n"
+        "↓ <b>Нажми на выполненные привычки</b>"
+    )
+
+
+def dm_keyboard(day, webapp_url=None, states=None, active_habits=HABITS, custom=None):
+    """Клавиатура вечернего опроса: БЕЗ кнопки «Всё закрыли», только выбранные привычки."""
+    states = states or {}
+    active = tuple(h for h in HABITS if h in (active_habits or HABITS)) or HABITS
+
+    def habit_button(habit):
+        state = states.get(habit) or {}
+        title = HABIT_TITLE[habit]
+        if state.get("blocked"):
+            return btn(
+                f"{title} — мат в чате",
+                style="danger",
+                icon=habit,
+                custom=custom,
+                callback_data=f"d:{habit}-:{day}",
+            )
+        marked = bool(state.get("status"))
+        return btn(
+            f"{title} — {'выполнено ✓' if marked else 'отметить'}",
+            style="success" if marked else "primary",
+            icon=habit,
+            custom=custom,
+            callback_data=f"d:{habit}{'-' if marked else '+'}:{day}",
+        )
+
+    rows = [[habit_button(habit)] for habit in active]
+    rows.append(
+        [
+            btn(
+                "Не выполнено сегодня",
+                style="danger",
+                icon="cross",
+                custom=custom,
+                callback_data=f"d:none:{day}",
+            )
+        ]
+    )
+    if webapp_url:
+        rows.append(
+            [
+                btn(
+                    "Открыть приложение",
+                    style="primary",
+                    icon="app",
+                    custom=custom,
+                    web_app={"url": webapp_url},
+                )
+            ]
+        )
+    rows.append(
+        [
+            btn("Мои привычки", icon="gear", custom=custom, callback_data="mode:open"),
+            btn("Мой стрик", icon="chart", custom=custom, callback_data="me:status"),
+        ]
+    )
+    return {"inline_keyboard": rows}
+
+
+def dm_answer_text(profile, day, note="", custom=None):
+    active = active_habits_of(profile)
+    card_lines = []
+    for habit in active:
         state = profile["habits"][habit]
         if state["blocked"]:
-            lines.append(f"{HABIT_EMOJI[habit]} <b>{HABIT_NAME[habit]}</b> — 🚫 мат в чате")
+            card_lines.append(f"{em(habit, custom)} <b>{HABIT_TITLE[habit]}</b> — 🚫 <i>мат в чате</i>")
         else:
-            lines.append(
-                f"{HABIT_EMOJI[habit]} {HABIT_NAME[habit]} — {fire_line(state['streak'])} "
-                f"<i>{state_mark(state)}</i>"
+            card_lines.append(
+                f"{em(habit, custom)} <b>{HABIT_TITLE[habit]}</b> — {tiktok_fire(state['streak'], custom)} "
+                f"· {state_badge(state, custom)}"
             )
+    lines = [
+        f"{em('check', custom)} <b>Ответ записан</b> · <code>{short_day(day)}</code>",
+        "<i>Общий лидерборд в чате уже обновлён.</i>",
+        "",
+        "<blockquote>" + "\n".join(card_lines) + "</blockquote>",
+    ]
     if note:
         lines += ["", f"<i>{note}</i>"]
-    lines += ["", "<i>Поменять ответ — нажми кнопку ещё раз</i>"]
+    lines += ["", "<i>Если нужно изменить ответ — просто нажми кнопку ещё раз.</i>"]
     return "\n".join(lines)
 
 
-def remind_text(stage, day, name=""):
+# ==================== СТАТУС, АНОНС, НАПОМИНАНИЯ ====================
+
+def status_text(profile, day, custom=None):
+    active = active_habits_of(profile)
+    blocks = []
+    for habit in active:
+        state = profile["habits"][habit]
+        blocks.append(
+            f"{em(habit, custom)} <b>{HABIT_TITLE[habit]}</b> — {tiktok_fire(state['streak'], custom)}\n"
+            f"   <code>{progress_bar(state['streak'])}</code> <i>до {next_milestone(state['streak'])}</i>\n"
+            f"   <i>сегодня:</i> {state_badge(state, custom)} · <i>рекорд:</i> <b>{state['best']}</b> · <i>дней:</i> <b>{state['days']}</b>"
+        )
+    return (
+        f"{em('chart', custom)} <b>{esc(profile['name'])}</b> · <i>твои огоньки</i>\n\n"
+        "<blockquote>" + "\n\n".join(blocks) + "</blockquote>\n\n"
+        f"<i>Сменить отслеживаемые привычки:</i> <code>/habits</code>"
+    )
+
+
+def announce_text(profile, habits, day, custom=None):
+    """Красивая компактная карточка в чат о продлении огонька."""
+    active = active_habits_of(profile)
+    shown = [h for h in habits if h in active] or list(active)
+    parts = []
+    for habit in shown:
+        state = profile["habits"][habit]
+        parts.append(f"{em(habit, custom)} <b>{HABIT_SHORT[habit]}</b> {tiktok_fire(state['streak'], custom)}")
+    return (
+        f"{em('fire', custom)} <b>{esc(profile['name'])}</b> <i>продлила огонёк</i>\n"
+        "<blockquote>" + "  ·  ".join(parts) + "</blockquote>\n"
+        "<i>Лидерборд обновлён</i>"
+    )
+
+
+def remind_text(stage, day, name="", custom=None):
     hello = f"{esc(name)}, " if name else ""
     if stage == "first":
         return (
-            f"⏰ <b>{BRAND} · {short_day(day)}</b>\n\n"
-            f"{hello}ты ещё не отметилась сегодня. Огонёк ждёт 🔥\n"
-            "Отметь, что выполнено — займёт пару секунд."
+            f"{em('fire', custom)} <b>Напоминание · {BRAND}</b>\n\n"
+            f"<blockquote><i>{hello}ты ещё не отметилась сегодня.</i>\n"
+            "Огонёк ждёт — пара секунд, и день засчитан.</blockquote>\n\n"
+            "↓ <b>Отметь ниже</b>"
         )
     if stage == "second":
         return (
-            f"🌙 <b>Вечер · {short_day(day)}</b>\n\n"
-            f"{hello}до полуночи два часа, а ответа нет. Огонёк пока не продлён.\n"
-            "Одна кнопка — и он снова горит."
+            f"🌙 <b>До полуночи два часа</b>\n\n"
+            f"<blockquote><i>{hello}ответа пока нет — огонёк ещё не продлён.</i>\n"
+            "Одно нажатие, и серия сохранится.</blockquote>\n\n"
+            "↓ <b>Отметь ниже</b>"
         )
     return (
-        f"🌚 <b>Последний шанс · {short_day(day)}</b>\n\n"
-        f"{hello}осталось 30 минут. Не ответишь — день сгорит.\n"
-        "Успей отметить."
+        f"⏳ <b>Последний шанс сегодня</b>\n\n"
+        f"<blockquote><i>{hello}осталось 30 минут до конца дня.</i>\n"
+        "Если не отметить сейчас — огонёк сгорит.</blockquote>\n\n"
+        "↓ <b>Успей отметить</b>"
     )
 
 
-def streak_lost_text(name, best_streak, day):
+def streak_lost_text(name, best_streak, day, custom=None):
     return (
-        f"💀 <b>{esc(name)}</b>, вчерашний день пропущен — огонёк сгорел.\n"
-        f"Лучший стрик был {fire_line(best_streak)}.\n\n"
-        f"<i>Сегодня {short_day(day)} — можно начать заново 🔥</i>"
-    )
-
-
-HELP = (
-    f"🔥 <b>{BRAND}</b>\n"
-    f"{BAR}\n"
-    "Дисциплина: 🤐 без мата и 🥦 правильное питание.\n\n"
-    "Как играть:\n"
-    "1. Добавь меня в чат с подругами.\n"
-    "2. Каждая пишет /join — появляется место в лидерборде.\n"
-    "3. В 20:00 я пишу каждой в личку, отмечаетесь там.\n"
-    "4. Лидерборд в закрепе обновляется сам.\n\n"
-    "Пропустила день — огонёк сгорает, стрик начинается заново. "
-    "Мат в чате гасит огонёк сразу.\n\n"
-    "<i>Отмечать стрик будешь в боте — он засчитается в чате.</i>"
-)
-
-
-def announce_text(profile, habits, day):
-    """Карточка в чат: кто отметился и сколько у него сейчас."""
-    parts = []
-    for habit in habits:
-        state = profile["habits"][habit]
-        parts.append(f"{HABIT_EMOJI[habit]} {fire_line(state['streak'])}")
-    return (
-        f"✅ <b>{esc(profile['name'])}</b> — стрик отмечен · {short_day(day)}\n"
-        + " · ".join(parts)
-        + "\n<i>лидерборд обновлён</i>"
+        f"💨 <b>{esc(name)}</b>, <i>вчерашний день пропущен — огонёк сгорел.</i>\n\n"
+        f"<blockquote>Лучший стрик был {tiktok_fire(best_streak, custom)}.\n"
+        f"<i>Сегодня {short_day(day)} — отличный момент начать новую серию.</i></blockquote>\n\n"
+        "↓ <b>Отметь сегодняшний день</b>"
     )
 
 
 def achievements(best):
-    """Вехи вместо подарков из профиля: Bot API подарки не отдаёт."""
     return [
         {"days": days, "emoji": emoji, "title": title, "done": best >= days}
         for days, emoji, title in ACHIEVEMENTS
     ]
+
+
+# ==================== АДМИН-ПАНЕЛЬ ====================
+
+def admin_home_text(users_count, chats_count, emoji_count, custom=None):
+    return (
+        f"{em('shield', custom)} <b>Админ-панель · {BRAND}</b>\n"
+        "<i>Управление огоньками, участниками, чатами и премиум-эмодзи.</i>\n\n"
+        "<blockquote>"
+        f"👥 Участников: <b>{users_count}</b>\n"
+        f"💬 Групповых чатов: <b>{chats_count}</b>\n"
+        f"✨ Премиум-эмодзи задано: <b>{emoji_count}</b> / {len(EMOJI_SLOTS)}"
+        "</blockquote>\n\n"
+        "↓ <b>Выбери раздел</b>"
+    )
+
+
+def admin_home_keyboard(custom=None):
+    return {
+        "inline_keyboard": [
+            [
+                btn(
+                    "Участники и огоньки",
+                    style="primary",
+                    icon="fire",
+                    custom=custom,
+                    callback_data="adm:users:0",
+                )
+            ],
+            [
+                btn(
+                    "Премиум-эмодзи",
+                    style="primary",
+                    icon="spark",
+                    custom=custom,
+                    callback_data="adm:emojis",
+                )
+            ],
+            [
+                btn(
+                    "Обновить лидерборды",
+                    style="success",
+                    icon="chart",
+                    custom=custom,
+                    callback_data="adm:refresh",
+                ),
+                btn(
+                    "Разослать опрос",
+                    style="primary",
+                    icon="chat",
+                    custom=custom,
+                    callback_data="adm:askall",
+                ),
+            ],
+            [
+                btn("Чаты", icon="chat", custom=custom, callback_data="adm:chats"),
+                btn("Объявление", icon="spark", custom=custom, callback_data="adm:broadcast"),
+            ],
+        ]
+    }
+
+
+def admin_users_text(total, page, pages, custom=None):
+    return (
+        f"{em('shield', custom)} <b>Участники</b> <i>(всего {total})</i>\n"
+        f"<i>Страница {page + 1} из {max(1, pages)}. Выбери игрока для редактирования огоньков:</i>"
+    )
+
+
+def admin_users_keyboard(users_slice, page, total_pages, custom=None):
+    rows = []
+    for item in users_slice:
+        active = active_habits_of(item)
+        parts = []
+        if "pp" in active:
+            parts.append(f"{EMOJI_SLOTS['pp'][0]}{item['habits']['pp']['streak']}")
+        if "mat" in active:
+            parts.append(f"{EMOJI_SLOTS['mat'][0]}{item['habits']['mat']['streak']}")
+        label = f"{item['name']} · {' '.join(parts)}"
+        rows.append([btn(label, style="primary", callback_data=f"adm:u:{item['user_id']}")])
+    nav = []
+    if page > 0:
+        nav.append(btn("◀️ Назад", callback_data=f"adm:users:{page - 1}"))
+    if page + 1 < total_pages:
+        nav.append(btn("Вперёд ▶️", callback_data=f"adm:users:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([btn("В меню админа", callback_data="adm:home")])
+    return {"inline_keyboard": rows}
+
+
+def admin_user_text(profile, chats, custom=None):
+    active = active_habits_of(profile)
+    uname = f"@{esc(profile['username'])}" if profile.get("username") else "<i>без username</i>"
+    chat_names = ", ".join(esc(c["title"] or str(c["chat_id"])) for c in chats) or "<i>нет чатов</i>"
+    lines = [
+        f"{em('shield', custom)} <b>Игрок: {esc(profile['name'])}</b>",
+        f"ID: <code>{profile['user_id']}</code> · {uname}",
+        "",
+        "<blockquote>"
+        f"{em('pp', custom)} <b>ПП:</b> {tiktok_fire(profile['habits']['pp']['streak'], custom)} "
+        f"(рекорд {profile['habits']['pp']['best']})\n"
+        f"{em('mat', custom)} <b>Без мата:</b> {tiktok_fire(profile['habits']['mat']['streak'], custom)} "
+        f"(рекорд {profile['habits']['mat']['best']})"
+        f"{' · 🚫 блок за мат' if profile['habits']['mat']['blocked'] else ''}\n"
+        f"<i>Режим:</i> {habits_summary(active, custom)}\n"
+        f"<i>Чаты:</i> {chat_names}\n"
+        f"<i>Опрос в личку:</i> {'вкл' if profile.get('dm') else 'выкл'}"
+        "</blockquote>",
+        "",
+        "↓ <b>Выбери действие с огоньками игрока</b>",
+    ]
+    return "\n".join(lines)
+
+
+def admin_user_keyboard(user_id, blocked_mat=False, custom=None):
+    rows = [
+        [
+            btn(
+                "Задать дни · ПП",
+                style="primary",
+                icon="pp",
+                custom=custom,
+                callback_data=f"adm:pick:{user_id}:pp",
+            ),
+            btn(
+                "Задать дни · Маты",
+                style="primary",
+                icon="mat",
+                custom=custom,
+                callback_data=f"adm:pick:{user_id}:mat",
+            ),
+        ],
+        [
+            btn(
+                "Удалить огонёк ПП",
+                style="danger",
+                icon="cross",
+                custom=custom,
+                callback_data=f"adm:del:{user_id}:pp",
+            ),
+            btn(
+                "Удалить огонёк Маты",
+                style="danger",
+                icon="cross",
+                custom=custom,
+                callback_data=f"adm:del:{user_id}:mat",
+            ),
+        ],
+        [
+            btn(
+                "Сбросить ВСЕ огоньки",
+                style="danger",
+                icon="cross",
+                custom=custom,
+                callback_data=f"adm:del:{user_id}:all",
+            )
+        ],
+        [
+            btn(
+                "Снять блок за мат" if blocked_mat else "Поставить блок за мат",
+                style="success" if blocked_mat else "danger",
+                callback_data=f"adm:block:{user_id}:{'0' if blocked_mat else '1'}",
+            )
+        ],
+        [
+            btn("Режим: оба", callback_data=f"adm:mode:{user_id}:mat,pp"),
+            btn("Только маты", callback_data=f"adm:mode:{user_id}:mat"),
+            btn("Только ПП", callback_data=f"adm:mode:{user_id}:pp"),
+        ],
+        [
+            btn("К списку игроков", callback_data="adm:users:0"),
+            btn("В меню", callback_data="adm:home"),
+        ],
+    ]
+    return {"inline_keyboard": rows}
+
+
+def admin_pick_streak_text(profile, habit, custom=None):
+    current = profile["habits"][habit]["streak"]
+    return (
+        f"{em('fire', custom)} <b>Задать огонёк · {HABIT_TITLE[habit]}</b>\n"
+        f"Игрок: <b>{esc(profile['name'])}</b> (<code>{profile['user_id']}</code>)\n"
+        f"<i>Сейчас:</i> {tiktok_fire(current, custom)}\n\n"
+        "<blockquote>Выбери готовое число дней ниже или нажми <b>«Ввести своё число»</b> и отправь любую цифру (например, <code>5</code> или <code>21</code>).</blockquote>"
+    )
+
+
+def admin_pick_streak_keyboard(user_id, habit, custom=None):
+    return {
+        "inline_keyboard": [
+            [
+                btn("0", style="danger", callback_data=f"adm:set:{user_id}:{habit}:0"),
+                btn("1", style="primary", callback_data=f"adm:set:{user_id}:{habit}:1"),
+                btn("3", style="primary", callback_data=f"adm:set:{user_id}:{habit}:3"),
+                btn("5", style="primary", callback_data=f"adm:set:{user_id}:{habit}:5"),
+            ],
+            [
+                btn("7", style="primary", callback_data=f"adm:set:{user_id}:{habit}:7"),
+                btn("14", style="primary", callback_data=f"adm:set:{user_id}:{habit}:14"),
+                btn("30", style="success", callback_data=f"adm:set:{user_id}:{habit}:30"),
+                btn("60", style="success", callback_data=f"adm:set:{user_id}:{habit}:60"),
+            ],
+            [
+                btn(
+                    "Ввести своё число",
+                    style="primary",
+                    icon="gear",
+                    custom=custom,
+                    callback_data=f"adm:input:{user_id}:{habit}",
+                )
+            ],
+            [btn("Назад к игроку", callback_data=f"adm:u:{user_id}")],
+        ]
+    }
+
+
+def admin_emojis_text(custom=None):
+    custom = custom or {}
+    rows = []
+    for slot, (fallback, desc) in EMOJI_SLOTS.items():
+        cid = custom.get(slot)
+        mark = f"{em(slot, custom)} <code>{esc(cid)}</code>" if cid else f"{fallback} <i>обычный</i>"
+        rows.append(f"• <b>{desc}</b> — {mark}")
+    return (
+        f"{em('spark', custom)} <b>Премиум-эмодзи бота</b>\n"
+        "<i>Работают в тексте и на цветных кнопках (нужен Telegram Premium на аккаунте владельца бота).</i>\n\n"
+        "<blockquote>" + "\n".join(rows) + "</blockquote>\n\n"
+        "<i>Нажми на слот ниже и просто отправь в ответ один премиум-эмодзи из любого пака — бот сам заберёт его ID.</i>"
+    )
+
+
+def admin_emojis_keyboard(custom=None):
+    rows = []
+    slots = list(EMOJI_SLOTS.items())
+    for idx in range(0, len(slots), 2):
+        pair = slots[idx : idx + 2]
+        rows.append(
+            [
+                btn(
+                    desc.split("/")[0].strip(),
+                    style="success" if (custom or {}).get(slot) else "primary",
+                    icon=slot,
+                    custom=custom,
+                    callback_data=f"adm:em:{slot}",
+                )
+                for slot, (_, desc) in pair
+            ]
+        )
+    rows.append(
+        [
+            btn("Сбросить все на обычные", style="danger", callback_data="adm:emreset"),
+            btn("В меню", callback_data="adm:home"),
+        ]
+    )
+    return {"inline_keyboard": rows}
+
+
+def admin_chats_text(chats, store, custom=None):
+    if not chats:
+        return f"{em('chat', custom)} <b>Чаты</b>\n\n<blockquote><i>Бот пока не добавлен ни в один групповой чат.</i></blockquote>"
+    lines = [f"{em('chat', custom)} <b>Подключённые чаты ({len(chats)})</b>", ""]
+    blocks = []
+    for chat in chats:
+        count = len(store.members(chat["chat_id"]))
+        mat_s = "вкл" if chat["mat_watch"] else "выкл"
+        ask_s = f"{int(chat['ask_hour']):02d}:00" if chat["ask_hour"] is not None else "выкл"
+        pin_s = "есть" if chat["pin_message_id"] else "нет"
+        blocks.append(
+            f"<b>{esc(chat['title'] or str(chat['chat_id']))}</b> (<code>{chat['chat_id']}</code>)\n"
+            f"   <i>участников:</i> <b>{count}</b> · <i>опрос:</i> <code>{ask_s}</code> · "
+            f"<i>авто-мат:</i> {mat_s} · <i>закреп:</i> {pin_s}"
+        )
+    lines.append("<blockquote>" + "\n\n".join(blocks) + "</blockquote>")
+    return "\n".join(lines)

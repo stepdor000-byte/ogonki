@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import date, timedelta
 
 HABITS = ("mat", "pp")
 
@@ -16,10 +17,12 @@ CREATE TABLE IF NOT EXISTS chats (
     dm_enabled     INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS members (
-    user_id  INTEGER PRIMARY KEY,
-    name     TEXT    NOT NULL DEFAULT '',
-    username TEXT    NOT NULL DEFAULT '',
-    dm       INTEGER NOT NULL DEFAULT 0
+    user_id    INTEGER PRIMARY KEY,
+    name       TEXT    NOT NULL DEFAULT '',
+    username   TEXT    NOT NULL DEFAULT '',
+    dm         INTEGER NOT NULL DEFAULT 0,
+    habits     TEXT    NOT NULL DEFAULT 'mat,pp',
+    habits_set INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS chat_members (
     chat_id INTEGER NOT NULL,
@@ -45,6 +48,11 @@ CREATE TABLE IF NOT EXISTS asks (
     day     TEXT    NOT NULL,
     PRIMARY KEY (user_id, day)
 );
+CREATE TABLE IF NOT EXISTS dm_answers (
+    user_id INTEGER NOT NULL,
+    day     TEXT    NOT NULL,
+    PRIMARY KEY (user_id, day)
+);
 CREATE TABLE IF NOT EXISTS reminders (
     user_id INTEGER NOT NULL,
     day     TEXT    NOT NULL,
@@ -55,6 +63,10 @@ CREATE TABLE IF NOT EXISTS losses (
     user_id INTEGER NOT NULL,
     day     TEXT    NOT NULL,
     PRIMARY KEY (user_id, day)
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 """
 
@@ -70,6 +82,8 @@ LEGACY_COLUMNS = {
     "members": {
         "username": "TEXT NOT NULL DEFAULT ''",
         "dm": "INTEGER NOT NULL DEFAULT 0",
+        "habits": "TEXT NOT NULL DEFAULT 'mat,pp'",
+        "habits_set": "INTEGER NOT NULL DEFAULT 0",
     },
 }
 
@@ -224,6 +238,35 @@ class Storage:
     def user(self, user_id):
         return self.conn.execute("SELECT * FROM members WHERE user_id=?", (user_id,)).fetchone()
 
+    def all_users(self):
+        return self.conn.execute("SELECT * FROM members ORDER BY lower(name), user_id").fetchall()
+
+    def user_habits(self, user_id):
+        row = self.user(user_id)
+        if not row:
+            return HABITS
+        raw = row["habits"] if "habits" in row.keys() else "mat,pp"
+        chosen = tuple(habit for habit in HABITS if habit in (raw or "").split(","))
+        return chosen or HABITS
+
+    def habits_chosen(self, user_id):
+        row = self.user(user_id)
+        if not row or "habits_set" not in row.keys():
+            return False
+        return bool(row["habits_set"])
+
+    def set_user_habits(self, user_id, habits):
+        cleaned = tuple(habit for habit in HABITS if habit in habits)
+        if not cleaned:
+            raise ValueError("at least one habit required")
+        self.upsert_user(user_id)
+        self.conn.execute(
+            "UPDATE members SET habits=?, habits_set=1 WHERE user_id=?",
+            (",".join(cleaned), user_id),
+        )
+        self.conn.commit()
+        return cleaned
+
     def set_dm(self, user_id, on):
         self.conn.execute("UPDATE members SET dm=? WHERE user_id=?", (int(bool(on)), user_id))
         self.conn.commit()
@@ -337,11 +380,88 @@ class Storage:
         )
         self.conn.commit()
 
+    def unblock(self, user_id, habit, day):
+        self.conn.execute(
+            "DELETE FROM entries WHERE user_id=? AND habit=? AND day=? AND source='auto'",
+            (user_id, habit, day),
+        )
+        self.conn.commit()
+
+    def set_streak(self, user_id, habit, days_count, today):
+        if habit not in HABITS:
+            raise ValueError("unknown habit")
+        count = max(0, int(days_count))
+        if isinstance(today, str):
+            today_date = date.fromisoformat(today)
+        else:
+            today_date = today
+        self.conn.execute("DELETE FROM entries WHERE user_id=? AND habit=?", (user_id, habit))
+        for offset in range(count):
+            day = (today_date - timedelta(days=offset)).isoformat()
+            self.conn.execute(
+                "INSERT INTO entries(user_id, habit, day, status, source, chat_id) "
+                "VALUES(?,?,?,1,'admin',NULL)",
+                (user_id, habit, day),
+            )
+        self.conn.commit()
+        return count
+
+    def clear_streak(self, user_id, habit=None):
+        if habit is None:
+            self.conn.execute("DELETE FROM entries WHERE user_id=?", (user_id,))
+        else:
+            if habit not in HABITS:
+                raise ValueError("unknown habit")
+            self.conn.execute("DELETE FROM entries WHERE user_id=? AND habit=?", (user_id, habit))
+        self.conn.commit()
+
+    def mark_dm_answered(self, user_id, day):
+        self.conn.execute(
+            "INSERT OR IGNORE INTO dm_answers(user_id, day) VALUES(?,?)", (user_id, day)
+        )
+        self.conn.commit()
+
     def last_answer(self, user_id):
         row = self.conn.execute(
-            "SELECT max(day) AS day FROM entries WHERE user_id=? AND source <> 'auto'", (user_id,)
+            "SELECT max(day) AS day FROM ("
+            "  SELECT day FROM entries WHERE user_id=? AND source NOT IN ('auto', 'admin')"
+            "  UNION ALL "
+            "  SELECT day FROM dm_answers WHERE user_id=?"
+            ")",
+            (user_id, user_id),
         ).fetchone()
         return row["day"] if row else None
+
+    # ---------- настройки и премиум-эмодзи ----------
+    def get_setting(self, key, default=""):
+        row = self.conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_setting(self, key, value):
+        self.conn.execute(
+            "INSERT INTO settings(key, value) VALUES(?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, str(value)),
+        )
+        self.conn.commit()
+
+    def delete_setting(self, key):
+        self.conn.execute("DELETE FROM settings WHERE key=?", (key,))
+        self.conn.commit()
+
+    def custom_emojis(self):
+        rows = self.conn.execute("SELECT key, value FROM settings WHERE key LIKE 'emoji:%'").fetchall()
+        return {row["key"][6:]: row["value"] for row in rows if row["value"]}
+
+    def set_custom_emoji(self, slot, emoji_id):
+        self.set_setting(f"emoji:{slot}", str(emoji_id).strip())
+
+    def clear_custom_emojis(self, slot=None):
+        if slot is None:
+            self.conn.execute("DELETE FROM settings WHERE key LIKE 'emoji:%'")
+            self.conn.commit()
+        else:
+            self.delete_setting(f"emoji:{slot}")
 
     # ---------- служебное ----------
     def mark_board(self, chat_id, day):
