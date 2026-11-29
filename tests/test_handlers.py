@@ -685,3 +685,34 @@ def test_commands_and_admin_commands_buttons_and_custom_emojis():
     mini = MiniApp(store, service, admin_ids={100})
     slots = {item["slot"] for item in mini.admin_overview()["emojis"]}
     assert {"cmd", "admcmd"} <= slots
+
+
+def test_self_reset_requires_confirmation_and_updates_pin(env):
+    store, bot, app, _ = env
+    app.handle(message(7, "/join", "Вера"))
+    store.set_streak(7, "pp", 4, DAY)
+    store.set_streak(7, "mat", 3, DAY)
+
+    # В группе /reset направляет в личку
+    app.handle(message(7, "/reset", "Вера"))
+    assert "в личке" in bot.sent[-1]["text"]
+
+    # Шаг 1: открываем меню сброса в личке — стрики ещё не тронуты
+    app.handle(private(7, "/reset", "Вера"))
+    assert "Обнулить стрик" in bot.sent[-1]["text"]
+    assert app.service.habit_state(7, "pp", DAY)["streak"] == 4
+
+    # Шаг 2: жмём сбросить ПП -> просит подтверждение (защита от мискликов!)
+    app.handle(dm_press(7, "reset:ask:pp"))
+    assert "Подтверди обнуление" in bot.edits[-1]["text"]
+    assert app.service.habit_state(7, "pp", DAY)["streak"] == 4
+
+    # Отмена оставляет всё на месте
+    app.handle(dm_press(7, "reset:cancel"))
+    assert app.service.habit_state(7, "pp", DAY)["streak"] == 4
+
+    # Подтверждение сбрасывает ПП до 0, Маты не трогает, закреп обновляет
+    app.handle(dm_press(7, "reset:confirm:pp"))
+    assert app.service.habit_state(7, "pp", DAY)["streak"] == 0
+    assert app.service.habit_state(7, "mat", DAY)["streak"] == 3
+    assert any(e["chat_id"] == CHAT["id"] for e in bot.edits)

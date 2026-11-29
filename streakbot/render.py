@@ -179,11 +179,13 @@ def leaderboard_text(profiles, day=None, title="", updated_at="", ask_hour=None,
             else:
                 prefix = "·"
             if state.get("blocked"):
-                val = "🚫 <i>мат</i>"
+                line = f"{prefix} <b>{esc(item['name'])}</b> — 🚫 <i>мат</i>"
+            elif streak > 0:
+                line = f"{prefix} <b>{esc(item['name'])}</b> — {tiktok_fire(streak, custom)}"
             else:
-                val = tiktok_fire(streak, custom)
-            block.append(f"{prefix} <b>{esc(item['name'])}</b> — {val}")
-        lines += ["", "<blockquote>" + "\n".join(block) + "</blockquote>"]
+                line = f"{prefix} <b>{esc(item['name'])}</b>  <i>—</i>"
+            block.append(line)
+        lines += ["", "<blockquote>" + "\n\n".join(block) + "</blockquote>"]
 
     footer = []
     if ask_hour is not None:
@@ -236,9 +238,95 @@ def commands_text(custom=None):
         "<code>/ask</code> — <i>отметить сегодняшний день прямо сейчас</i>\n"
         "<code>/habits</code> — <i>выбрать привычки (ПП и маты / только одно)</i>\n"
         "<code>/status</code> — <i>посмотреть свои стрики и рекорды</i>\n"
+        "<code>/reset</code> — <i>обнулить свой стрик до 0 (с подтверждением)</i>\n"
         "<code>/stop</code> — <i>приостановить вечерние опросы в личке</i></blockquote>\n\n"
         "<i>Все настройки и стрики также доступны в приложении.</i>"
     )
+
+
+def reset_choose_text(profile, custom=None):
+    active = active_habits_of(profile)
+    rows = []
+    for habit in active:
+        st = profile["habits"][habit]
+        rows.append(f"{em(habit, custom)} <b>{HABIT_TITLE[habit]}</b> — {tiktok_fire(st['streak'], custom)}")
+    return (
+        f"{em('cross', custom)} <b>Обнулить стрик</b>\n"
+        "<i>Выбери, какой огонёк сбросить до 0. Перед сбросом бот попросит подтверждение.</i>\n\n"
+        "<blockquote>" + "\n".join(rows) + "</blockquote>\n\n"
+        "↓ <b>Выбери раздел</b>"
+    )
+
+
+def reset_choose_keyboard(profile, custom=None):
+    active = active_habits_of(profile)
+    rows = []
+    for habit in active:
+        streak = profile["habits"][habit]["streak"]
+        rows.append(
+            [
+                btn(
+                    f"Обнулить {HABIT_TITLE[habit]} (сейчас {streak})",
+                    style="danger",
+                    icon=habit,
+                    custom=custom,
+                    callback_data=f"reset:ask:{habit}",
+                )
+            ]
+        )
+    if len(active) > 1:
+        rows.append(
+            [
+                btn(
+                    "Обнулить оба огонька",
+                    style="danger",
+                    icon="cross",
+                    custom=custom,
+                    callback_data="reset:ask:all",
+                )
+            ]
+        )
+    rows.append([btn("Отмена", style="success", callback_data="reset:cancel")])
+    return {"inline_keyboard": rows}
+
+
+def reset_confirm_text(which, profile, custom=None):
+    if which == "all":
+        label = "все свои огоньки"
+    else:
+        streak = profile["habits"][which]["streak"]
+        label = f"огонёк «{HABIT_TITLE[which]}» (сейчас {streak} дн.)"
+    return (
+        f"⚠️ <b>Подтверди обнуление</b>\n\n"
+        f"<blockquote>Ты точно хочешь сбросить <b>{esc(label)}</b> до <b>0</b>?\n"
+        "<i>Восстановить серию самостоятельно не получится.</i></blockquote>\n\n"
+        "↓ <b>Защита от случайного нажатия</b>"
+    )
+
+
+def reset_confirm_keyboard(which, custom=None):
+    return {
+        "inline_keyboard": [
+            [
+                btn(
+                    "Нет, оставить стрик",
+                    style="success",
+                    icon="check",
+                    custom=custom,
+                    callback_data="reset:cancel",
+                )
+            ],
+            [
+                btn(
+                    "Да, точно обнулить до 0",
+                    style="danger",
+                    icon="cross",
+                    custom=custom,
+                    callback_data=f"reset:confirm:{which}",
+                )
+            ],
+        ]
+    }
 
 
 def admin_commands_text(custom=None):

@@ -92,6 +92,8 @@ def test_leaderboard_splits_pp_and_mat_without_totals_or_date():
     assert "🫧 <b>Без мата</b>" in text
     assert "👑 <b>Аня</b> — 🔥 <b>3</b>" in text
     assert "👑 <b>вера</b> — 🔥 <b>4</b>" in text
+    assert "\n\n· <b>вера</b>" in text
+    assert "— <i>—</i>" not in text
     assert "каждая кнопка" not in text
 
 

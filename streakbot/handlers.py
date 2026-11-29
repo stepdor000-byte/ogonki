@@ -30,8 +30,11 @@ COMMAND_REACTIONS = {
     "/доска": "👀",
     "/admin": "🫡",
     "/админ": "🫡",
-    "/commands": "📖",
-    "/команды": "📖",
+    "/commands": "👀",
+    "/команды": "👀",
+    "/reset": "😢",
+    "/сброс": "😢",
+    "/обнулить": "😢",
     "/leave": "😢",
     "/выйти": "😢",
     "/stop": "😴",
@@ -286,6 +289,9 @@ class BotApp:
         "/админ": "admin",
         "/commands": "commands",
         "/команды": "commands",
+        "/reset": "reset",
+        "/сброс": "reset",
+        "/обнулить": "reset",
     }
 
     def dispatch(self, chat, sender, command, arg, is_private, message_id=None):
@@ -520,7 +526,10 @@ class BotApp:
                     [
                         render.btn("Мои привычки", style="primary", icon="gear", custom=ce, callback_data="mode:open"),
                         render.btn("Отметить сегодня", style="success", icon="fire", custom=ce, callback_data="me:ask"),
-                    ]
+                    ],
+                    [
+                        render.btn("Обнулить стрик", style="danger", icon="cross", custom=ce, callback_data="reset:open"),
+                    ],
                 ]
             }
         self.bot.send_message(
@@ -646,6 +655,32 @@ class BotApp:
             effect_id=EFFECT_LIKE if is_private else None,
         )
 
+    def cmd_reset(self, chat, sender, arg, is_private):
+        user_id = sender.get("id")
+        if not user_id:
+            return
+        if not is_private:
+            self.bot.send_message(
+                chat["chat_id"],
+                "Обнулить свой стрик можно только в личке с ботом — напиши туда <code>/reset</code>.",
+            )
+            return
+        self.send_reset_menu(chat["chat_id"], user_id, display_name(sender))
+
+    def send_reset_menu(self, chat_id, user_id, name=None, message_id=None):
+        ce = self.custom_emojis()
+        day = self.service.day_for()
+        profile = self.service.profile(user_id, day, name)
+        text = render.reset_choose_text(profile, custom=ce)
+        kb = render.reset_choose_keyboard(profile, custom=ce)
+        if message_id:
+            try:
+                self.bot.edit_message(chat_id, message_id, text, keyboard=kb)
+                return
+            except ApiError:
+                pass
+        self.bot.send_message(chat_id, text, keyboard=kb, effect_id=EFFECT_DISLIKE)
+
     def cmd_admin(self, chat, sender, arg, is_private):
         if not is_private:
             self.bot.send_message(chat["chat_id"], "Админ-панель работает только в личке с ботом.")
@@ -748,6 +783,8 @@ class BotApp:
             self.on_mode_callback(query, data, message, chat_id, sender)
         elif data.startswith("me:"):
             self.on_me_callback(query, data, message, chat_id, sender)
+        elif data.startswith("reset:"):
+            self.on_reset_callback(query, data, message, chat_id, sender)
         elif data.startswith("adm:"):
             self.on_admin_callback(query, data, message, chat_id, sender)
         else:
@@ -770,7 +807,10 @@ class BotApp:
                     [
                         render.btn("Мои привычки", style="primary", icon="gear", custom=ce, callback_data="mode:open"),
                         render.btn("Отметить сегодня", style="success", icon="fire", custom=ce, callback_data="me:ask"),
-                    ]
+                    ],
+                    [
+                        render.btn("Обнулить стрик", style="danger", icon="cross", custom=ce, callback_data="reset:open"),
+                    ],
                 ]
             }
             self.bot.send_message(
@@ -788,6 +828,70 @@ class BotApp:
                 render.commands_text(custom=ce),
                 effect_id=EFFECT_LIKE,
             )
+
+    def on_reset_callback(self, query, data, message, chat_id, sender):
+        callback_id = query["id"]
+        user_id = sender.get("id")
+        if not user_id or chat_id != user_id:
+            self.bot.answer_callback_query(callback_id, "Обнулить свой стрик можно только в личке.", show_alert=True)
+            return
+        parts = data.split(":")
+        action = parts[1] if len(parts) > 1 else ""
+        which = parts[2] if len(parts) > 2 else ""
+        message_id = message.get("message_id")
+        ce = self.custom_emojis()
+        day = self.service.day_for()
+
+        if action == "open":
+            self.bot.answer_callback_query(callback_id)
+            self.send_reset_menu(chat_id, user_id, display_name(sender))
+            return
+
+        if action == "cancel":
+            self.bot.answer_callback_query(callback_id, "Отменено 👍")
+            if message_id:
+                try:
+                    self.bot.edit_message(
+                        chat_id,
+                        message_id,
+                        f"{render.em('check', ce)} <b>Отменено</b> — <i>твои огоньки на месте.</i>",
+                    )
+                except ApiError:
+                    pass
+                self.try_react(chat_id, message_id, "👍")
+            return
+
+        if action == "ask" and which in ("mat", "pp", "all"):
+            profile = self.service.profile(user_id, day, display_name(sender))
+            self.bot.answer_callback_query(callback_id)
+            if message_id:
+                self.bot.edit_message(
+                    chat_id,
+                    message_id,
+                    render.reset_confirm_text(which, profile, custom=ce),
+                    keyboard=render.reset_confirm_keyboard(which, custom=ce),
+                )
+            return
+
+        if action == "confirm" and which in ("mat", "pp", "all"):
+            self.store.clear_streak(user_id, None if which == "all" else which)
+            self.refresh_pins([c["chat_id"] for c in self.store.chats_of(user_id)])
+            what = "все огоньки" if which == "all" else f"огонёк «{render.HABIT_TITLE[which]}»"
+            self.bot.answer_callback_query(callback_id, "Обнулено до 0")
+            if message_id:
+                try:
+                    self.bot.edit_message(
+                        chat_id,
+                        message_id,
+                        f"{render.em('cross', ce)} <b>Стрик обнулён до 0</b>\n"
+                        f"<blockquote>Сброшены {what}. <i>Лидерборд обновлён — можно начать новую серию в любой день.</i></blockquote>",
+                    )
+                except ApiError:
+                    pass
+                self.try_react(chat_id, message_id, "😢")
+            return
+
+        self.bot.answer_callback_query(callback_id)
 
     def on_mode_callback(self, query, data, message, chat_id, sender):
         callback_id = query["id"]
