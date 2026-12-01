@@ -508,14 +508,14 @@ function renderAdminMotivChats() {
   const rows = [
     `<div style="display:flex;gap:8px">
        <button type="button" class="btn-secondary" style="flex:1" data-adm-motiv-chat="me">👤 Тест в личку</button>
-       <button type="button" class="btn-secondary" data-adm-motiv-chat="me" data-adm-motiv-leg="1">🏆 Мак</button>
+       <button type="button" class="btn-secondary" data-adm-motiv-chat="me" data-adm-motiv-leg="1">🏆 Легенд.</button>
      </div>`,
   ];
   chats.forEach((c) => {
     rows.push(
       `<div style="display:flex;gap:8px">
          <button type="button" class="btn-primary" style="flex:1" data-adm-motiv-chat="${c.chat_id}">✨ ${escapeHtml(c.title)} (${c.members_count})</button>
-         <button type="button" class="btn-secondary" data-adm-motiv-chat="${c.chat_id}" data-adm-motiv-leg="1">🏆 Мак</button>
+         <button type="button" class="btn-secondary" data-adm-motiv-chat="${c.chat_id}" data-adm-motiv-leg="1">🏆 Легенд.</button>
        </div>`
     );
   });
@@ -622,7 +622,7 @@ function renderAdminGroups() {
           </div>
           <div style="display:flex;gap:8px;margin-top:8px">
             <button type="button" class="btn-secondary" style="flex:1" data-adm-motiv-chat="${c.chat_id}">✨ Кинуть мотивацию</button>
-            <button type="button" class="btn-secondary" data-adm-motiv-chat="${c.chat_id}" data-adm-motiv-leg="1">🏆 Мак</button>
+            <button type="button" class="btn-secondary" data-adm-motiv-chat="${c.chat_id}" data-adm-motiv-leg="1">🏆 Легенд.</button>
           </div>
         </div>`;
     })

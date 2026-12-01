@@ -693,12 +693,13 @@ class BotApp:
             return
         self.send_motivation(chat["chat_id"])
 
-    def send_motivation(self, chat_id, seed=None, legendary=None):
+    def send_motivation(self, chat_id, seed=None, legendary=None, rarity=None):
         ce = self.custom_emojis()
-        item = motivation.pick_motivation(seed=seed, legendary=legendary)
+        item = motivation.pick_motivation(seed=seed, legendary=legendary, rarity=rarity)
         text = render.motivation_text(item, custom=ce)
         is_private = int(chat_id) > 0
-        if item.get("legendary"):
+        item_rarity = item.get("rarity") or ("legendary" if item.get("legendary") else "common")
+        if item_rarity == "legendary":
             # Отдельная анимация для легендарной мотивации про Мак:
             # 1) слот-машина 🎰 (играет и в группах, и в личке)
             # 2) фото Мака с конфетти EFFECT_PARTY (в личке)
@@ -727,11 +728,13 @@ class BotApp:
                 self.try_react(chat_id, msg["message_id"], "🏆")
             return item
 
-        self.bot.send_message(
-            chat_id,
-            text,
-            effect_id=EFFECT_FIRE if is_private else None,
-        )
+        effect = None
+        if is_private:
+            effect = EFFECT_HEART if item_rarity == "epic" else EFFECT_FIRE
+        msg = self.bot.send_message(chat_id, text, effect_id=effect)
+        react_emoji = (item.get("rarity_meta") or {}).get("reaction")
+        if react_emoji and isinstance(msg, dict) and msg.get("message_id"):
+            self.try_react(chat_id, msg["message_id"], react_emoji)
         return item
 
     def send_motivation_to_all(self, chat_id=None, legendary=None):

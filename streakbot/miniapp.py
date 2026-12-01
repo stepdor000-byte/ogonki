@@ -529,7 +529,7 @@ class MiniApp:
                 raise ValueError("bot is not connected")
             cid = payload.get("chat_id")
             legendary = True if payload.get("legendary") else None
-            prefix = "🏆 Легендарная (Мак)" if legendary else "Мотивация"
+            prefix = "🏆 Легендарная мотивация" if legendary else "Мотивация"
             if cid == "me":
                 if not admin_user_id:
                     raise ValueError("unknown admin")

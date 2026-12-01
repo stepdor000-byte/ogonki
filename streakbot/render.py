@@ -605,15 +605,31 @@ def mat_burned_text(user_id, name, username="", custom=None):
 def motivation_text(item, custom=None):
     ico = item.get("emoji") or em("fire", custom)
     tag = item.get("tag") or "#дисциплина"
-    if item.get("legendary"):
+    rarity = item.get("rarity") or ("legendary" if item.get("legendary") else "common")
+    if rarity == "legendary":
         return (
-            f"{em('crown', custom)} <b>ЛЕГЕНДАРНАЯ МОТИВАЦИЯ</b> {em('spark', custom)}\n"
+            f"🟡{em('crown', custom)} <b>ЛЕГЕНДАРНАЯ МОТИВАЦИЯ</b> {em('spark', custom)}\n"
             f"{ico} <b>{esc(item['title'])}</b>  ·  <code>{esc(tag)}</code>\n\n"
             f"<blockquote>{ico} {item['body']}</blockquote>\n\n"
-            f"<i>🏆 Редкий дроп · {em('fire', custom)} {BRAND}</i>"
+            f"<i>🏆 Легендарный дроп (10%) · {em('fire', custom)} {BRAND}</i>"
+        )
+    if rarity == "epic":
+        return (
+            f"🟣 <b>ЭПИЧЕСКАЯ МОТИВАЦИЯ</b> {em('spark', custom)}\n"
+            f"{ico} <b>{esc(item['title'])}</b>  ·  <code>{esc(tag)}</code>\n\n"
+            f"<blockquote>{ico} {item['body']}</blockquote>\n\n"
+            f"<i>🟣 Эпический дроп (15%) · {em('fire', custom)} {BRAND}</i>"
+        )
+    if rarity == "rare":
+        return (
+            f"🔵 <b>РЕДКАЯ МОТИВАЦИЯ</b>\n"
+            f"{ico} <b>{esc(item['title'])}</b>  ·  <code>{esc(tag)}</code>\n\n"
+            f"<blockquote>{ico} {item['body']}</blockquote>\n\n"
+            f"<i>🔵 Редкий дроп (25%) · {em('fire', custom)} {BRAND}</i>"
         )
     return (
-        f"{em('spark', custom)} <b>{esc(item['title'])}</b>  ·  <code>{esc(tag)}</code>\n\n"
+        f"⚪ <b>Обычная мотивация</b>\n"
+        f"{ico} <b>{esc(item['title'])}</b>  ·  <code>{esc(tag)}</code>\n\n"
         f"<blockquote>{ico} {item['body']}</blockquote>\n\n"
         f"<i>{em('fire', custom)} {BRAND} · держим серию</i>"
     )
@@ -906,11 +922,11 @@ def admin_emojis_keyboard(custom=None):
 
 
 def admin_motivate_text(chats, auto_enabled=False, custom=None):
-    status = "включена (11:30–14:00 и 17:30–19:20)" if auto_enabled else "на паузе — ждёт твоей отмашки (окна 11:30–14:00 и 17:30–19:20)"
+    status = "включена (2 раза в день: 11:30–14:00 и 17:30–19:20)" if auto_enabled else "на паузе — ждёт твоей отмашки (окна 11:30–14:00 и 17:30–19:20)"
     return (
         f"{em('fire', custom)} <b>Отправка мотивации</b>\n"
         f"<i>Авто-отправка по времени: {status}</i>\n\n"
-        f"<blockquote>Выбери чат ниже, чтобы проверить обычную мотивацию (текст) или <b>🏆 Мак</b> — легендарную мотивацию с картинкой и анимацией (выпадает редко, 15%).</blockquote>"
+        f"<blockquote>Выбери чат ниже для рандомной карточки (⚪ 50% · 🔵 25% · 🟣 15% · 🟡 10%) или нажми <b>🏆 Легенд.</b>, чтобы сразу кинуть легендарную карточку с фото и анимацией 🎰.</blockquote>"
     )
 
 
@@ -925,7 +941,7 @@ def admin_motivate_keyboard(chats, custom=None):
                 callback_data="adm:motchat:me",
             ),
             btn(
-                "🏆 Мак в личку",
+                "🏆 Легенд. в личку",
                 style="primary",
                 callback_data="adm:motchat:leg:me",
             ),
@@ -943,7 +959,7 @@ def admin_motivate_keyboard(chats, custom=None):
                     callback_data=f"adm:motchat:{chat['chat_id']}",
                 ),
                 btn(
-                    "🏆 Мак",
+                    "🏆 Легенд.",
                     style="primary",
                     callback_data=f"adm:motchat:leg:{chat['chat_id']}",
                 ),

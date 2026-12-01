@@ -813,13 +813,25 @@ def test_daily_motivation_and_admin_photo_broadcast(monkeypatch):
     app.handle(press(100, f"adm:motchat:{CHAT['id']}", {"id": 100, "type": "private"}, start=50))
     assert len(bot.sent) + len(getattr(bot, "photos", [])) == before_manual + 1
 
-    # Картинка есть ТОЛЬКО у 2 легендарных карточек про Мак; остальные 18 — без картинок
+    # Всего 38 карточек с 4 редкостями; картинки есть ТОЛЬКО у 5 легендарных карточек (Мак + анти-жирмаксинг + lock in + люкс)
+    assert len(motivation.MOTIVATIONS) == 38
     with_images = [m for m in motivation.MOTIVATIONS if m[4] is not None]
-    legendary_items = [m for m in motivation.MOTIVATIONS if m[5]]
-    assert len(with_images) == 2
+    legendary_items = [m for m in motivation.MOTIVATIONS if m[5] == "legendary"]
+    assert len(with_images) == 5
     assert with_images == legendary_items
-    assert all(m[4] == "mac_temptation.jpg" for m in legendary_items)
-    assert (motivation.ASSETS_DIR / "mac_temptation.jpg").is_file()
+    for item in legendary_items:
+        assert (motivation.ASSETS_DIR / item[4]).is_file()
+    assert len(motivation.BY_RARITY["epic"]) == 8
+    assert len(motivation.BY_RARITY["rare"]) == 10
+    assert len(motivation.BY_RARITY["common"]) == 15
+
+    # Эпическая и редкая карточки приходят со своими бейджами и большими реакциями
+    app.send_motivation(CHAT["id"], rarity="epic")
+    assert "ЭПИЧЕСКАЯ МОТИВАЦИЯ" in bot.sent[-1]["text"]
+    assert bot.reactions[-1]["emoji"] == "🤩"
+    app.send_motivation(CHAT["id"], rarity="rare")
+    assert "РЕДКАЯ МОТИВАЦИЯ" in bot.sent[-1]["text"]
+    assert bot.reactions[-1]["emoji"] == "⚡"
 
     # Легендарная мотивация (Мак) в чат шлёт слот-анимацию 🎰 + фото + большую реакцию 🏆
     dices_before = len(bot.dices)
