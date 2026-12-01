@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -205,6 +206,7 @@ class MiniApp:
                     "chat_id": chat["chat_id"],
                     "title": chat["title"] or f"Чат {chat['chat_id']}",
                     "ask_hour": chat["ask_hour"],
+                    "motiv_hour": chat["motiv_hour"] if "motiv_hour" in chat.keys() else 12,
                     "mat_watch": bool(chat["mat_watch"]),
                     "timezone": chat["timezone"],
                     "has_pin": bool(chat["pin_message_id"]),
@@ -310,15 +312,16 @@ class MiniApp:
             cid = int(chat_id)
             if self.store.is_member(cid, user_id) or self.is_admin(user_id, tg_user):
                 updates = {}
-                if "ask_hour" in payload:
-                    val = payload["ask_hour"]
-                    if val is None or val == "" or val == "off":
-                        updates["ask_hour"] = None
-                    else:
-                        h = int(val)
-                        if not 0 <= h <= 23:
-                            raise ValueError("hour must be 0..23")
-                        updates["ask_hour"] = h
+                for field in ("ask_hour", "motiv_hour"):
+                    if field in payload:
+                        val = payload[field]
+                        if val is None or val == "" or val == "off":
+                            updates[field] = None
+                        else:
+                            h = int(val)
+                            if not 0 <= h <= 23:
+                                raise ValueError("hour must be 0..23")
+                            updates[field] = h
                 if "mat_watch" in payload:
                     updates["mat_watch"] = int(bool(payload["mat_watch"]))
                 if "timezone" in payload and payload["timezone"]:
@@ -377,6 +380,7 @@ class MiniApp:
                     "chat_id": chat["chat_id"],
                     "title": chat["title"] or f"Чат {chat['chat_id']}",
                     "ask_hour": chat["ask_hour"],
+                    "motiv_hour": chat["motiv_hour"] if "motiv_hour" in chat.keys() else 12,
                     "mat_watch": bool(chat["mat_watch"]),
                     "timezone": chat["timezone"],
                     "has_pin": bool(chat["pin_message_id"]),
@@ -464,15 +468,16 @@ class MiniApp:
         elif action == "update_chat":
             cid = int(payload["chat_id"])
             updates = {}
-            if "ask_hour" in payload:
-                val = payload["ask_hour"]
-                if val is None or val == "" or val == "off":
-                    updates["ask_hour"] = None
-                else:
-                    h = int(val)
-                    if not 0 <= h <= 23:
-                        raise ValueError("hour must be 0..23")
-                    updates["ask_hour"] = h
+            for field in ("ask_hour", "motiv_hour"):
+                if field in payload:
+                    val = payload[field]
+                    if val is None or val == "" or val == "off":
+                        updates[field] = None
+                    else:
+                        h = int(val)
+                        if not 0 <= h <= 23:
+                            raise ValueError("hour must be 0..23")
+                        updates[field] = h
             if "mat_watch" in payload:
                 updates["mat_watch"] = int(bool(payload["mat_watch"]))
             if "timezone" in payload and payload["timezone"]:
@@ -518,12 +523,32 @@ class MiniApp:
                         pass
             msg = f"Опрос отправлен: {sent} чел."
 
+        elif action == "send_motivation":
+            if not self.bot_app:
+                raise ValueError("bot is not connected")
+            cid = payload.get("chat_id")
+            target = int(cid) if cid is not None and str(cid) != "" else None
+            sent = self.bot_app.send_motivation_to_all(chat_id=target)
+            msg = f"Мотивация отправлена в {sent} чатов 🔥"
+
         elif action == "broadcast":
             if not self.bot:
                 raise ValueError("bot is not connected")
             text = (payload.get("text") or "").strip()
-            if not text:
-                raise ValueError("empty message")
+            raw_b64 = (payload.get("photo_b64") or "").strip()
+            photo_bytes = None
+            photo_name = (payload.get("photo_name") or "photo.jpg").strip() or "photo.jpg"
+            if raw_b64:
+                if "," in raw_b64 and raw_b64.startswith("data:"):
+                    raw_b64 = raw_b64.split(",", 1)[1]
+                try:
+                    photo_bytes = base64.b64decode(raw_b64, validate=True)
+                except Exception:
+                    raise ValueError("invalid photo data")
+                if len(photo_bytes) > 10 * 1024 * 1024:
+                    raise ValueError("Фото слишком большое (макс. 10 МБ)")
+            if not text and not photo_bytes:
+                raise ValueError("Напиши текст или прикрепи фото")
             cid = payload.get("chat_id")
             targets = (
                 [int(cid)]
@@ -531,18 +556,20 @@ class MiniApp:
                 else [c["chat_id"] for c in self.store.chats() if c["is_group"]]
             )
             ce = self.store.custom_emojis()
-            formatted = (
-                f"{render.em('spark', ce)} <b>{render.BRAND}</b>\n\n"
-                f"<blockquote>{render.esc(text)}</blockquote>"
-            )
+            formatted = render.broadcast_text(text, custom=ce) if text else ""
             sent = 0
             for target_chat in targets:
                 try:
-                    self.bot.send_message(target_chat, formatted)
+                    if photo_bytes:
+                        self.bot.send_photo(
+                            target_chat, photo_bytes, caption=formatted, filename=photo_name
+                        )
+                    else:
+                        self.bot.send_message(target_chat, formatted)
                     sent += 1
                 except ApiError as error:
                     print(f"рассылка {target_chat}: {error.description}")
-            msg = f"Объявление отправлено в {sent} из {len(targets)} чатов"
+            msg = f"Отправлено в {sent} из {len(targets)} чатов"
 
         elif action == "set_emoji":
             slot = payload.get("slot")

@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS chats (
     pin_message_id INTEGER,
     board_day      TEXT,
     ask_hour       INTEGER,
+    motiv_hour     INTEGER,
     dm_enabled     INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS members (
@@ -79,6 +80,11 @@ CREATE TABLE IF NOT EXISTS mat_warnings (
     count   INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, day)
 );
+CREATE TABLE IF NOT EXISTS motivations (
+    chat_id INTEGER NOT NULL,
+    day     TEXT    NOT NULL,
+    PRIMARY KEY (chat_id, day)
+);
 """
 
 # колонки, которых не было в первой версии базы
@@ -88,6 +94,7 @@ LEGACY_COLUMNS = {
         "pin_message_id": "INTEGER",
         "board_day": "TEXT",
         "ask_hour": "INTEGER",
+        "motiv_hour": "INTEGER",
         "dm_enabled": "INTEGER NOT NULL DEFAULT 1",
     },
     "members": {
@@ -136,6 +143,8 @@ class Storage:
 
         if ("chats", "ask_hour") in added:
             self.conn.execute("UPDATE chats SET ask_hour=20 WHERE is_group=1 AND ask_hour IS NULL")
+        if ("chats", "motiv_hour") in added:
+            self.conn.execute("UPDATE chats SET motiv_hour=12 WHERE is_group=1 AND motiv_hour IS NULL")
 
         version = self.conn.execute("PRAGMA user_version").fetchone()[0]
         if version < 1:
@@ -198,8 +207,8 @@ class Storage:
         chat = self.chat(chat_id)
         if chat is None:
             self.conn.execute(
-                "INSERT INTO chats(chat_id, title, is_group, report_hour, timezone, ask_hour) "
-                "VALUES(?,?,?,?,?,?)",
+                "INSERT INTO chats(chat_id, title, is_group, report_hour, timezone, ask_hour, motiv_hour) "
+                "VALUES(?,?,?,?,?,?,?)",
                 (
                     chat_id,
                     title or "",
@@ -207,6 +216,7 @@ class Storage:
                     20 if is_group else None,
                     timezone or "Europe/Moscow",
                     20 if is_group else None,
+                    12 if is_group else None,
                 ),
             )
             self.conn.commit()
@@ -237,6 +247,7 @@ class Storage:
             "pin_message_id",
             "board_day",
             "ask_hour",
+            "motiv_hour",
             "dm_enabled",
             "title",
         }
@@ -585,3 +596,17 @@ class Storage:
             ).fetchone()
             is not None
         )
+
+    def was_motivated(self, chat_id, day):
+        return (
+            self.conn.execute(
+                "SELECT 1 FROM motivations WHERE chat_id=? AND day=?", (chat_id, day)
+            ).fetchone()
+            is not None
+        )
+
+    def mark_motivated(self, chat_id, day):
+        self.conn.execute(
+            "INSERT OR IGNORE INTO motivations(chat_id, day) VALUES(?,?)", (chat_id, day)
+        )
+        self.conn.commit()

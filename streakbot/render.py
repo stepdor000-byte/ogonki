@@ -232,6 +232,7 @@ def commands_text(custom=None):
         "<code>/join</code> — <i>вступить в игру и появиться в лидерборде</i>\n"
         "<code>/pin</code> — <i>создать и закрепить единый лидерборд</i>\n"
         "<code>/checkin</code> — <i>показать текущий лидерборд в чате</i>\n"
+        "<code>/motivate</code> — <i>прислать мотивацию в чат</i>\n"
         "<code>/leave</code> — <i>выйти из игры в этом чате</i>\n"
         "<code>/asktime 20</code> — <i>время вечернего опроса (или off)</i>\n"
         "<code>/matwatch on</code> — <i>вкл/выкл авто-контроль мата (on / off)</i></blockquote>\n\n"
@@ -601,6 +602,21 @@ def mat_burned_text(user_id, name, username="", custom=None):
     )
 
 
+def motivation_text(item, custom=None):
+    tag = "😂 Мотивация дня" if item.get("kind") == "funny" else "Мотивация дня"
+    return (
+        f"{em('spark', custom)} <b>{esc(item['title'])}</b> · <i>{tag}</i>\n\n"
+        f"<blockquote>{item['body']}</blockquote>"
+    )
+
+
+def broadcast_text(text, custom=None):
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ""
+    return f"{em('spark', custom)} <b>{BRAND}</b>\n\n<blockquote>{esc(cleaned)}</blockquote>"
+
+
 def achievements(best):
     return [
         {"days": days, "emoji": emoji, "title": title, "done": best >= days}
@@ -674,9 +690,10 @@ def admin_home_keyboard(custom=None, admin_app_url=None):
         ],
         [
             btn("Чаты", icon="chat", custom=custom, callback_data="adm:chats"),
-            btn("Объявление", icon="spark", custom=custom, callback_data="adm:broadcast"),
+            btn("Объявление (фото/текст)", icon="spark", custom=custom, callback_data="adm:broadcast"),
         ],
         [
+            btn("Отправить мотивацию", style="primary", icon="fire", custom=custom, callback_data="adm:motivate"),
             btn("Админ-команды", icon="admcmd", custom=custom, callback_data="adm:commands"),
         ],
     ]

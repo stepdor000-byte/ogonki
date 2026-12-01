@@ -336,6 +336,7 @@ function renderSettings(data, chat, activeHabits) {
   el("set-chat-label").textContent = chat.title;
   el("set-mat-watch").checked = Boolean(chat.mat_watch);
   el("set-ask-hour").innerHTML = hourOptionsHtml(chat.ask_hour);
+  if (el("set-motiv-hour")) el("set-motiv-hour").innerHTML = hourOptionsHtml(chat.motiv_hour);
   const tzSel = el("set-timezone");
   if (tzSel) {
     const hasTz = Array.from(tzSel.options).some((o) => o.value === chat.timezone);
@@ -565,10 +566,16 @@ function renderAdminGroups() {
               <span class="slider"></span>
             </label>
           </div>
-          <label class="field" style="margin-top:8px">
-            <span>Время вечернего опроса в личке</span>
-            <select data-adm-chat-ask="${c.chat_id}">${hourOptionsHtml(c.ask_hour)}</select>
-          </label>
+          <div class="setting-grid" style="margin-top:8px">
+            <label class="field">
+              <span>Опрос в личке</span>
+              <select data-adm-chat-ask="${c.chat_id}">${hourOptionsHtml(c.ask_hour)}</select>
+            </label>
+            <label class="field">
+              <span>Мотивация в чат</span>
+              <select data-adm-chat-motiv="${c.chat_id}">${hourOptionsHtml(c.motiv_hour)}</select>
+            </label>
+          </div>
           <div class="adm-btn-grid">
             ${
               c.has_pin
@@ -577,6 +584,7 @@ function renderAdminGroups() {
                 : `<button type="button" class="btn-primary full" style="grid-column:1/-1" data-adm-pin-chat="${c.chat_id}">📌 Создать и закрепить лидерборд</button>`
             }
           </div>
+          <button type="button" class="btn-secondary full" style="margin-top:8px" data-adm-motiv-chat="${c.chat_id}">✨ Кинуть мотивацию в этот чат</button>
         </div>`;
     })
     .join("");
@@ -897,6 +905,13 @@ document.addEventListener("click", (event) => {
     return;
   }
 
+  // Админ: отправить мотивацию в конкретный чат
+  const motivChat = event.target.closest("[data-adm-motiv-chat]");
+  if (motivChat) {
+    adminAct({ action: "send_motivation", chat_id: Number(motivChat.dataset.admMotivChat) });
+    return;
+  }
+
   // Админ: сохранить премиум-эмодзи
   const emSave = event.target.closest("[data-adm-em-save]");
   if (emSave) {
@@ -917,6 +932,11 @@ el("set-mat-watch").addEventListener("change", (e) => {
 el("set-ask-hour").addEventListener("change", (e) => {
   saveUserSettings({ ask_hour: e.target.value }, "Время опроса обновлено");
 });
+if (el("set-motiv-hour")) {
+  el("set-motiv-hour").addEventListener("change", (e) => {
+    saveUserSettings({ motiv_hour: e.target.value }, "Время мотивации обновлено");
+  });
+}
 el("set-timezone").addEventListener("change", (e) => {
   saveUserSettings({ timezone: e.target.value }, "Часовой пояс обновлён");
 });
@@ -941,15 +961,61 @@ el("btn-leave-chat").addEventListener("click", async () => {
 });
 
 // Админские элементы управления
+let bcPhotoData = "";
+let bcPhotoName = "";
+
+function clearBcPhoto() {
+  bcPhotoData = "";
+  bcPhotoName = "";
+  if (el("adm-bc-photo")) el("adm-bc-photo").value = "";
+  if (el("adm-bc-preview-wrap")) el("adm-bc-preview-wrap").hidden = true;
+  if (el("adm-bc-photo-btn")) el("adm-bc-photo-btn").textContent = "📎 Прикрепить фото";
+}
+
 el("adm-user-search").addEventListener("input", renderAdminUsers);
 el("adm-refresh-pins").addEventListener("click", () => adminAct({ action: "refresh_pins" }));
 el("adm-ask-all").addEventListener("click", () => adminAct({ action: "ask_all" }));
+if (el("adm-send-motiv")) {
+  el("adm-send-motiv").addEventListener("click", () => adminAct({ action: "send_motivation" }));
+}
+if (el("adm-bc-photo-btn") && el("adm-bc-photo")) {
+  el("adm-bc-photo-btn").addEventListener("click", () => el("adm-bc-photo").click());
+  el("adm-bc-photo").addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (file.size > 9 * 1024 * 1024) {
+      toast("Фото больше 9 МБ — выбери поменьше");
+      clearBcPhoto();
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      bcPhotoData = String(reader.result || "");
+      bcPhotoName = file.name || "photo.jpg";
+      el("adm-bc-preview").src = bcPhotoData;
+      el("adm-bc-preview-wrap").hidden = false;
+      el("adm-bc-photo-btn").textContent = `📎 ${bcPhotoName}`;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+if (el("adm-bc-photo-clear")) {
+  el("adm-bc-photo-clear").addEventListener("click", clearBcPhoto);
+}
 el("adm-bc-send").addEventListener("click", async () => {
   const text = (el("adm-bc-text").value || "").trim();
-  if (!text) { toast("Напиши текст объявления"); return; }
+  if (!text && !bcPhotoData) { toast("Напиши текст или прикрепи фото"); return; }
   const chatId = el("adm-bc-target").value;
-  const res = await adminAct({ action: "broadcast", text, chat_id: chatId || null });
-  if (res) el("adm-bc-text").value = "";
+  const payload = { action: "broadcast", text, chat_id: chatId || null };
+  if (bcPhotoData) {
+    payload.photo_b64 = bcPhotoData;
+    payload.photo_name = bcPhotoName;
+  }
+  const res = await adminAct(payload);
+  if (res) {
+    el("adm-bc-text").value = "";
+    clearBcPhoto();
+  }
 });
 el("adm-reset-emojis").addEventListener("click", () => {
   if (confirm("Сбросить все премиум-эмодзи на обычные?")) adminAct({ action: "reset_emojis" });
@@ -975,6 +1041,11 @@ document.addEventListener("change", (e) => {
   const askSel = e.target.closest("[data-adm-chat-ask]");
   if (askSel) {
     adminAct({ action: "update_chat", chat_id: Number(askSel.dataset.admChatAsk), ask_hour: askSel.value });
+    return;
+  }
+  const motivSel = e.target.closest("[data-adm-chat-motiv]");
+  if (motivSel) {
+    adminAct({ action: "update_chat", chat_id: Number(motivSel.dataset.admChatMotiv), motiv_hour: motivSel.value });
     return;
   }
 });

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#050507">
 <title>ЖирмаксDiscipline</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <div class="glow" aria-hidden="true"></div>
@@ -164,10 +164,16 @@
           </label>
         </div>
 
-        <label class="field">
-          <span>Время вечернего опроса в личке</span>
-          <select id="set-ask-hour"></select>
-        </label>
+        <div class="setting-grid">
+          <label class="field">
+            <span>Опрос в личке</span>
+            <select id="set-ask-hour"></select>
+          </label>
+          <label class="field">
+            <span>Мотивация в чат</span>
+            <select id="set-motiv-hour"></select>
+          </label>
+        </div>
 
         <label class="field">
           <span>Часовой пояс чата</span>
@@ -223,11 +229,12 @@
           <button type="button" class="btn-primary" id="adm-refresh-pins">Обновить лидерборды</button>
           <button type="button" class="btn-secondary" id="adm-ask-all">Разослать опрос</button>
         </div>
+        <button type="button" class="btn-secondary full" id="adm-send-motiv" style="margin-top:8px">✨ Отправить мотивацию в чаты</button>
       </div>
 
       <div class="card">
         <div class="row between card-head">
-          <h2><span class="h2-ico">📢</span>Объявление в группы</h2>
+          <h2><span class="h2-ico">📢</span>Пост / объявление в группы</h2>
         </div>
         <label class="field">
           <span>Куда отправить</span>
@@ -236,10 +243,18 @@
           </select>
         </label>
         <label class="field">
-          <span>Текст объявления</span>
-          <textarea id="adm-bc-text" rows="3" placeholder="Напиши текст для участниц…"></textarea>
+          <span>Текст поста (можно оставить пустым, если есть фото)</span>
+          <textarea id="adm-bc-text" rows="3" placeholder="Напиши текст или мотивацию для чата…"></textarea>
         </label>
-        <button type="button" class="btn-primary full" id="adm-bc-send">Отправить объявление</button>
+        <div class="photo-picker">
+          <input type="file" id="adm-bc-photo" accept="image/*" hidden>
+          <button type="button" class="btn-secondary full" id="adm-bc-photo-btn">📎 Прикрепить фото</button>
+          <div class="photo-preview" id="adm-bc-preview-wrap" hidden>
+            <img id="adm-bc-preview" alt="">
+            <button type="button" class="mini-danger" id="adm-bc-photo-clear">Убрать фото</button>
+          </div>
+        </div>
+        <button type="button" class="btn-primary full" id="adm-bc-send">Отправить в чат</button>
       </div>
     </div>
 
@@ -360,6 +375,6 @@
 </nav>
 
 <div class="toast" id="toast" role="status"></div>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

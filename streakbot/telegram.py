@@ -1,7 +1,10 @@
 import json
+import mimetypes
 import re
 import urllib.error
 import urllib.request
+import uuid
+from pathlib import Path
 
 TG_EMOJI_RE = re.compile(r'<tg-emoji\b[^>]*>(.*?)</tg-emoji>', re.DOTALL)
 
@@ -115,6 +118,78 @@ class Bot:
             if keyboard:
                 fallback["reply_markup"] = strip_button_icons(keyboard)
             return self.call("sendMessage", fallback)
+
+    def _call_multipart(self, method, fields, file_field, filename, file_bytes, timeout=None):
+        boundary = f"----StreakBot{uuid.uuid4().hex}"
+        chunks = []
+        for key, value in fields.items():
+            if value is None:
+                continue
+            val_str = json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value)
+            chunks.append(
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="{key}"\r\n\r\n'
+                f"{val_str}\r\n".encode("utf-8")
+            )
+        ctype = mimetypes.guess_type(filename)[0] or "image/jpeg"
+        chunks.append(
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'
+            f"Content-Type: {ctype}\r\n\r\n".encode("utf-8")
+        )
+        chunks.append(file_bytes)
+        chunks.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+        body = b"".join(chunks)
+
+        request = urllib.request.Request(
+            f"{self.base}/{method}",
+            data=body,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout or max(self.timeout, 45)) as response:
+                payload = json.loads(response.read().decode())
+        except urllib.error.HTTPError as error:
+            try:
+                payload = json.loads(error.read().decode())
+            except Exception:
+                payload = {}
+            raise ApiError(method, payload.get("description", f"HTTP {error.code}"), error.code)
+        if not payload.get("ok"):
+            raise ApiError(
+                method, payload.get("description", "unknown error"), payload.get("error_code")
+            )
+        return payload["result"]
+
+    def send_photo(self, chat_id, photo, caption="", keyboard=None, filename="photo.jpg"):
+        """Отправляет фото: photo может быть file_id/URL (str), Path или bytes."""
+        is_bytes = isinstance(photo, (bytes, bytearray))
+        if isinstance(photo, Path):
+            filename = photo.name
+            photo = photo.read_bytes()
+            is_bytes = True
+
+        def _send(cap, kb):
+            if is_bytes:
+                fields = {"chat_id": chat_id, "parse_mode": "HTML"}
+                if cap:
+                    fields["caption"] = cap
+                if kb:
+                    fields["reply_markup"] = kb
+                return self._call_multipart("sendPhoto", fields, "photo", filename, bytes(photo))
+            params = {"chat_id": chat_id, "photo": photo, "parse_mode": "HTML"}
+            if cap:
+                params["caption"] = cap
+            if kb:
+                params["reply_markup"] = kb
+            return self.call("sendPhoto", params)
+
+        try:
+            return _send(caption, keyboard)
+        except ApiError as error:
+            if not _is_optional_feature_error(error):
+                raise
+            return _send(strip_custom_markup(caption), strip_button_icons(keyboard))
 
     def edit_message(self, chat_id, message_id, text, keyboard=None):
         params = {

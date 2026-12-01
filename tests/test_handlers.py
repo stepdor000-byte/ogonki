@@ -45,6 +45,11 @@ class FakeBot:
         self.sent.append({"chat_id": chat_id, "text": text, "keyboard": keyboard, "effect_id": effect_id})
         return {"message_id": 500 + len(self.sent)}
 
+    def send_photo(self, chat_id, photo, caption="", keyboard=None, filename="photo.jpg"):
+        self.photos = getattr(self, "photos", [])
+        self.photos.append({"chat_id": chat_id, "photo": photo, "caption": caption, "filename": filename})
+        return {"message_id": 700 + len(self.photos)}
+
     def edit_message(self, chat_id, message_id, text, keyboard=None):
         self.edits.append(
             {"chat_id": chat_id, "message_id": message_id, "text": text, "keyboard": keyboard}
@@ -761,3 +766,46 @@ def test_self_reset_requires_confirmation_and_updates_pin(env):
     assert app.service.habit_state(7, "pp", DAY)["streak"] == 0
     assert app.service.habit_state(7, "mat", DAY)["streak"] == 3
     assert any(e["chat_id"] == CHAT["id"] for e in bot.edits)
+
+
+def test_daily_motivation_and_admin_photo_broadcast():
+    from streakbot import motivation
+
+    store = Storage(":memory:")
+    bot = FakeBot()
+    clock = Clock(hour=12, minute=0)
+    service = Service(store, clock=clock)
+    app = BotApp(store, bot, service=service, clock=clock, admin_ids={100})
+    app.handle(message(7, "/join", "Вера"))
+
+    # Ежедневная мотивация в 12:00 отправляется ровно 1 раз в день
+    sent_before = len(bot.sent) + len(getattr(bot, "photos", []))
+    app.tick()
+    app.tick()
+    sent_after = len(bot.sent) + len(getattr(bot, "photos", []))
+    assert sent_after == sent_before + 1
+
+    # Все 4 картинки мотивации на месте
+    for img in ("cat_discipline.jpg", "capybara_zen.jpg", "obsidian_flame.jpg", "morning_vibe.jpg"):
+        assert (motivation.ASSETS_DIR / img).is_file()
+
+    # Админ отправляет фото с подписью через /admin -> рассылка
+    app.handle(press(100, "adm:broadcast", {"id": 100, "type": "private"}, start=50))
+    app.handle(
+        {
+            "update_id": 120,
+            "message": {
+                "message_id": 99,
+                "chat": {"id": 100, "type": "private"},
+                "from": {"id": 100, "first_name": "Админ"},
+                "photo": [{"file_id": "small_1"}, {"file_id": "big_photo_id"}],
+                "caption": "Девочки, держим огонёк!",
+            },
+        }
+    )
+    assert any(
+        p["chat_id"] == CHAT["id"]
+        and p["photo"] == "big_photo_id"
+        and "Девочки, держим огонёк!" in p["caption"]
+        for p in getattr(bot, "photos", [])
+    )

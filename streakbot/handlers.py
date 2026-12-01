@@ -3,7 +3,7 @@ import os
 import re
 from datetime import timedelta
 
-from . import logic, mat, render
+from . import logic, mat, motivation, render
 from .logic import HABITS
 from .render import esc
 from .service import Service, local_now
@@ -35,6 +35,8 @@ COMMAND_REACTIONS = {
     "/reset": "😢",
     "/сброс": "😢",
     "/обнулить": "😢",
+    "/motivate": "🔥",
+    "/мотивация": "🔥",
     "/leave": "😢",
     "/выйти": "😢",
     "/stop": "😴",
@@ -225,15 +227,15 @@ class BotApp:
             if user_id:
                 self.store.upsert_user(user_id, display_name(sender), sender.get("username") or "")
 
-        # Ожидание ввода в админ-панели (число дней, премиум-эмодзи, объявление)
+        # Ожидание ввода в админ-панели (число дней, премиум-эмодзи, объявление с фото или текстом)
         if is_private and user_id in self.admin_pending and self.is_admin(sender):
             if text.lower() in ("/cancel", "отмена"):
                 self.try_react(chat_id, message.get("message_id"), "👌")
                 self.admin_pending.pop(user_id, None)
                 self.send_admin_home(chat_id)
                 return
-            if not text.startswith("/"):
-                self.try_react(chat_id, message.get("message_id"), pick_text_reaction(text))
+            if message.get("photo") or not text.startswith("/"):
+                self.try_react(chat_id, message.get("message_id"), pick_text_reaction(text or message.get("caption") or "фото"))
                 self.handle_admin_input(user_id, chat_id, message)
                 return
 
@@ -286,6 +288,8 @@ class BotApp:
         "/reset": "reset",
         "/сброс": "reset",
         "/обнулить": "reset",
+        "/motivate": "motivate",
+        "/мотивация": "motivate",
     }
 
     def dispatch(self, chat, sender, command, arg, is_private, message_id=None):
@@ -674,6 +678,48 @@ class BotApp:
             except ApiError:
                 pass
         self.bot.send_message(chat_id, text, keyboard=kb, effect_id=EFFECT_DISLIKE)
+
+    def cmd_motivate(self, chat, sender, arg, is_private):
+        if is_private:
+            if not self.is_admin(sender):
+                self.send_motivation(chat["chat_id"])
+                return
+            sent = self.send_motivation_to_all()
+            self.bot.send_message(
+                chat["chat_id"],
+                f"{render.em('check', self.custom_emojis())} Мотивация отправлена в <b>{sent}</b> чатов.",
+                effect_id=EFFECT_LIKE,
+            )
+            return
+        self.send_motivation(chat["chat_id"])
+
+    def send_motivation(self, chat_id, seed=None):
+        ce = self.custom_emojis()
+        item = motivation.pick_motivation(seed=seed)
+        text = render.motivation_text(item, custom=ce)
+        img = item.get("image_path")
+        if img and hasattr(self.bot, "send_photo"):
+            try:
+                self.bot.send_photo(chat_id, img, caption=text)
+                return True
+            except ApiError as error:
+                print(f"мотивация фото {chat_id}: {error.description}")
+        self.bot.send_message(chat_id, text)
+        return True
+
+    def send_motivation_to_all(self, chat_id=None):
+        if chat_id is not None:
+            self.send_motivation(int(chat_id))
+            return 1
+        groups = [c for c in self.store.chats() if c["is_group"]]
+        sent = 0
+        for group in groups:
+            try:
+                self.send_motivation(group["chat_id"])
+                sent += 1
+            except ApiError as error:
+                print(f"мотивация {group['chat_id']}: {error.description}")
+        return sent
 
     def cmd_admin(self, chat, sender, arg, is_private):
         if not is_private:
@@ -1280,9 +1326,14 @@ class BotApp:
             self.bot.send_message(
                 chat_id,
                 f"{render.em('spark', ce)} <b>Объявление во все чаты</b>\n"
-                "<i>Отправь текст следующим сообщением — бот разошлёт его во все подключённые группы.</i>\n"
+                "<i>Отправь текст или фото с подписью следующим сообщением — бот разошлёт его во все подключённые группы.</i>\n"
                 "<i>Для отмены:</i> <code>/cancel</code>",
             )
+            return
+
+        if action == "motivate":
+            sent = self.send_motivation_to_all()
+            self.bot.answer_callback_query(callback_id, f"Мотивация отправлена в {sent} чатов 🔥", show_alert=True)
             return
 
         if action == "emojis":
@@ -1360,11 +1411,17 @@ class BotApp:
         if kind == "broadcast":
             self.admin_pending.pop(admin_id, None)
             groups = [c for c in self.store.chats() if c["is_group"]]
+            photos = message.get("photo") or []
+            photo_id = photos[-1]["file_id"] if photos else None
+            caption_raw = (message.get("caption") or "").strip() if photo_id else text
+            formatted = render.broadcast_text(caption_raw, custom=ce) if caption_raw else ""
             sent = 0
-            formatted = f"{render.em('spark', ce)} <b>{render.BRAND}</b>\n\n<blockquote>{esc(text)}</blockquote>"
             for group in groups:
                 try:
-                    self.bot.send_message(group["chat_id"], formatted)
+                    if photo_id and hasattr(self.bot, "send_photo"):
+                        self.bot.send_photo(group["chat_id"], photo_id, caption=formatted)
+                    else:
+                        self.bot.send_message(group["chat_id"], formatted)
                     sent += 1
                 except ApiError as error:
                     print(f"рассылка {group['chat_id']}: {error.description}")
@@ -1489,9 +1546,26 @@ class BotApp:
             if not chat["is_group"]:
                 continue
             self.tick_board(chat)
+            self.tick_motivation(chat)
             self.tick_ask(chat)
             self.tick_reminders(chat)
             self.tick_losses(chat)
+
+    def tick_motivation(self, chat):
+        hour = chat_field(chat, "motiv_hour")
+        if hour is None or not self.store.members(chat["chat_id"]):
+            return
+        local = self.clock(chat["timezone"])
+        if local.hour != int(hour):
+            return
+        day = logic.day_str(local.date())
+        if self.store.was_motivated(chat["chat_id"], day):
+            return
+        try:
+            self.send_motivation(chat["chat_id"], seed=f"{chat['chat_id']}:{day}")
+            self.store.mark_motivated(chat["chat_id"], day)
+        except ApiError as error:
+            print(f"мотивация {chat['chat_id']}: {error.description}")
 
     def tick_reminders(self, chat):
         hour = chat["ask_hour"]

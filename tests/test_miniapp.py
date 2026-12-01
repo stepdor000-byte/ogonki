@@ -186,6 +186,39 @@ def test_admin_miniapp_endpoints_enforce_auth_and_mutate_db():
         server.shutdown()
 
 
+def test_admin_broadcast_with_photo_from_miniapp():
+    import base64
+
+    class PhotoBot:
+        def __init__(self):
+            self.photos = []
+
+        def send_photo(self, chat_id, photo, caption="", keyboard=None, filename="photo.jpg"):
+            self.photos.append((chat_id, photo, caption, filename))
+            return {"message_id": 1}
+
+    store = Storage(":memory:")
+    store.ensure_chat(CHAT, "Подруги", is_group=True)
+    bot = PhotoBot()
+    mini = MiniApp(store, Service(store), token=TOKEN, bot=bot, admin_ids={100})
+    b64 = "data:image/png;base64," + base64.b64encode(b"fake-image-bytes").decode()
+    res = mini.admin_action(
+        {
+            "action": "broadcast",
+            "chat_id": CHAT,
+            "text": "Привет из админки!",
+            "photo_b64": b64,
+            "photo_name": "pic.png",
+        }
+    )
+    assert res["ok"] is True
+    assert len(bot.photos) == 1
+    assert bot.photos[0][0] == CHAT
+    assert bot.photos[0][1] == b"fake-image-bytes"
+    assert "Привет из админки!" in bot.photos[0][2]
+    assert bot.photos[0][3] == "pic.png"
+
+
 def test_mark_rejects_other_day(app):
     with pytest.raises(ValueError):
         app.mark(7, "mat", 1, CHAT, "2020-01-01")

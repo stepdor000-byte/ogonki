@@ -799,6 +799,27 @@ textarea { resize: vertical; min-height: 76px; }
 .adm-emoji-row .em-ico { font-size: 18px; width: 26px; text-align: center; }
 .adm-emoji-row input { padding: 7px 9px; font-size: 12px; margin-top: 4px; }
 
+.photo-picker { margin-bottom: 10px; }
+.photo-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 13px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+}
+.photo-preview[hidden] { display: none; }
+.photo-preview img {
+  width: 60px;
+  height: 60px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+}
+
 /* ---------- нижняя модалка (Bottom Sheet) ---------- */
 
 .sheet-backdrop {
