@@ -6,8 +6,9 @@ from pathlib import Path
 
 ASSETS_DIR = Path(__file__).parent / "assets" / "motivation"
 
-# Авто-отправка по расписанию сейчас на паузе — включим после теста и отмашки!
-AUTO_MOTIVATION_ENABLED = False
+# Авто-отправка по расписанию включена, старт с завтрашнего дня (2026-12-02)
+AUTO_MOTIVATION_ENABLED = True
+AUTO_MOTIVATION_START_DATE = "2026-12-02"
 
 # Плановые окна рандомной отправки (локальное время чата):
 #   ("day",   11*60 + 30, 14*60)      -> случайная минута между 11:30 и 14:00

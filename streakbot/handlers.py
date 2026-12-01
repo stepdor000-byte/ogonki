@@ -1619,6 +1619,8 @@ class BotApp:
             return
         local = self.clock(chat["timezone"])
         day = logic.day_str(local.date())
+        if motivation.AUTO_MOTIVATION_START_DATE and day < motivation.AUTO_MOTIVATION_START_DATE:
+            return
         now_minutes = local.hour * 60 + local.minute
         slot = motivation.due_slot(chat["chat_id"], day, now_minutes)
         if slot is None:

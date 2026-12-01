@@ -786,21 +786,27 @@ def test_daily_motivation_and_admin_photo_broadcast(monkeypatch):
     app = BotApp(store, bot, service=service, clock=clock, admin_ids={100})
     app.handle(message(7, "/join", "Вера"))
 
-    # По умолчанию авто-отправка мотивации на паузе (пока админ не даст отмашку)
-    assert motivation.AUTO_MOTIVATION_ENABLED is False
+    # Авто-отправка включена, но старт с завтрашнего дня (2026-12-02) — раньше этой даты не шлёт
+    assert motivation.AUTO_MOTIVATION_ENABLED is True
+    assert motivation.AUTO_MOTIVATION_START_DATE == "2026-12-02"
+    target_before = motivation.random_minute_for_window(CHAT["id"], DAY, "day", 11 * 60 + 30, 14 * 60)
+    clock.hour, clock.minute = divmod(target_before, 60)
     sent_paused = len(bot.sent) + len(getattr(bot, "photos", []))
     app.tick()
     assert len(bot.sent) + len(getattr(bot, "photos", [])) == sent_paused
 
-    # Когда авто-отправка включена, срабатывает 1 раз в рандомную минуту окна
-    monkeypatch.setattr(motivation, "AUTO_MOTIVATION_ENABLED", True)
-    target_min = motivation.random_minute_for_window(CHAT["id"], DAY, "day", 11 * 60 + 30, 14 * 60)
-    clock.hour, clock.minute = divmod(target_min, 60)
+    # Когда наступает дата старта, срабатывает 2 раза в день — по 1 разу в каждое рандомное окно (day и eve)
+    monkeypatch.setattr(motivation, "AUTO_MOTIVATION_START_DATE", DAY)
     sent_before = len(bot.sent) + len(getattr(bot, "photos", []))
     app.tick()
     app.tick()
-    sent_after = len(bot.sent) + len(getattr(bot, "photos", []))
-    assert sent_after == sent_before + 1
+    assert len(bot.sent) + len(getattr(bot, "photos", [])) == sent_before + 1
+
+    target_eve = motivation.random_minute_for_window(CHAT["id"], DAY, "eve", 17 * 60 + 30, 19 * 60 + 20)
+    clock.hour, clock.minute = divmod(target_eve, 60)
+    app.tick()
+    app.tick()
+    assert len(bot.sent) + len(getattr(bot, "photos", [])) == sent_before + 2
 
     # Ручная отправка в конкретный чат через админку (adm:motchat:<chat_id>)
     before_manual = len(bot.sent) + len(getattr(bot, "photos", []))
