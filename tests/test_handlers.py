@@ -786,7 +786,7 @@ def test_daily_motivation_and_admin_photo_broadcast():
     assert sent_after == sent_before + 1
 
     # Все 4 картинки мотивации на месте
-    for img in ("cat_discipline.jpg", "capybara_zen.jpg", "obsidian_flame.jpg", "morning_vibe.jpg"):
+    for img in ("mac_temptation.jpg", "zhirmax_stop.jpg", "discipline_lockin.jpg", "unbothered_vibe.jpg"):
         assert (motivation.ASSETS_DIR / img).is_file()
 
     # Админ отправляет фото с подписью через /admin -> рассылка
