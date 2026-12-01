@@ -11,7 +11,7 @@ from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import logic, render
+from . import logic, motivation, render
 from .handlers import parse_admin_ids, parse_admin_usernames
 from .logic import HABITS
 from .storage import LockedCheck
@@ -408,6 +408,7 @@ class MiniApp:
 
         return {
             "date": day,
+            "auto_motivation": motivation.AUTO_MOTIVATION_ENABLED,
             "stats": {
                 "users": len(users_out),
                 "chats": len(chats_out),
@@ -419,7 +420,7 @@ class MiniApp:
             "emojis": emojis_out,
         }
 
-    def admin_action(self, payload):
+    def admin_action(self, payload, admin_user_id=None):
         action = payload.get("action")
         day = self.service.day_for()
         msg = "Готово ✅"
@@ -527,9 +528,21 @@ class MiniApp:
             if not self.bot_app:
                 raise ValueError("bot is not connected")
             cid = payload.get("chat_id")
-            target = int(cid) if cid is not None and str(cid) != "" else None
-            sent = self.bot_app.send_motivation_to_all(chat_id=target)
-            msg = f"Мотивация отправлена в {sent} чатов 🔥"
+            legendary = True if payload.get("legendary") else None
+            prefix = "🏆 Легендарная (Мак)" if legendary else "Мотивация"
+            if cid == "me":
+                if not admin_user_id:
+                    raise ValueError("unknown admin")
+                self.bot_app.send_motivation(int(admin_user_id), legendary=legendary)
+                msg = f"{prefix} отправлена тебе в личку 🔥"
+            elif cid is not None and str(cid) != "":
+                self.bot_app.send_motivation(int(cid), legendary=legendary)
+                chat = self.store.chat(int(cid))
+                title = chat["title"] if chat and chat["title"] else str(cid)
+                msg = f"{prefix} отправлена в «{title}» 🔥"
+            else:
+                sent = self.bot_app.send_motivation_to_all(legendary=legendary)
+                msg = f"{prefix} отправлена во все чаты ({sent}) 🔥"
 
         elif action == "broadcast":
             if not self.bot:
@@ -726,7 +739,7 @@ def make_handler(miniapp):
                                 {"error": "forbidden", "message": "Доступ только для администратора"}, 403
                             )
                             return
-                        result = miniapp.admin_action(payload)
+                        result = miniapp.admin_action(payload, admin_user_id=user_id)
                         self.send_json(result)
                         return
                     if parsed.path == "/api/mode":

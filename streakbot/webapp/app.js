@@ -489,6 +489,42 @@ function renderAdmin() {
   renderAdminUsers();
   renderAdminGroups();
   renderAdminEmojis();
+  renderAdminMotivChats();
+}
+
+function renderAdminMotivChats() {
+  const box = el("adm-motiv-chats");
+  if (!box || !adminData) return;
+  const autoOn = Boolean(adminData.auto_motivation);
+  if (el("adm-motiv-status")) {
+    el("adm-motiv-status").textContent = autoOn ? "авто: вкл" : "авто: пауза";
+  }
+  if (el("adm-motiv-desc")) {
+    el("adm-motiv-desc").textContent = autoOn
+      ? "Авто-отправка включена: случайное время в окнах 11:30–14:00 и 17:30–19:20. Можно также кинуть вручную:"
+      : "Плановые рандом-окна: 11:30–14:00 и 17:30–19:20. Сейчас авто-отправка на паузе — проверяй по одному чату ниже:";
+  }
+  const chats = adminData.chats || [];
+  const rows = [
+    `<div style="display:flex;gap:8px">
+       <button type="button" class="btn-secondary" style="flex:1" data-adm-motiv-chat="me">👤 Тест в личку</button>
+       <button type="button" class="btn-secondary" data-adm-motiv-chat="me" data-adm-motiv-leg="1">🏆 Мак</button>
+     </div>`,
+  ];
+  chats.forEach((c) => {
+    rows.push(
+      `<div style="display:flex;gap:8px">
+         <button type="button" class="btn-primary" style="flex:1" data-adm-motiv-chat="${c.chat_id}">✨ ${escapeHtml(c.title)} (${c.members_count})</button>
+         <button type="button" class="btn-secondary" data-adm-motiv-chat="${c.chat_id}" data-adm-motiv-leg="1">🏆 Мак</button>
+       </div>`
+    );
+  });
+  if (chats.length > 1) {
+    rows.push(
+      `<button type="button" class="btn-danger-ghost full" data-adm-motiv-all="1">📢 Отправить во все чаты сразу (${chats.length})</button>`
+    );
+  }
+  box.innerHTML = rows.join("");
 }
 
 function renderAdminUsers() {
@@ -584,7 +620,10 @@ function renderAdminGroups() {
                 : `<button type="button" class="btn-primary full" style="grid-column:1/-1" data-adm-pin-chat="${c.chat_id}">📌 Создать и закрепить лидерборд</button>`
             }
           </div>
-          <button type="button" class="btn-secondary full" style="margin-top:8px" data-adm-motiv-chat="${c.chat_id}">✨ Кинуть мотивацию в этот чат</button>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button type="button" class="btn-secondary" style="flex:1" data-adm-motiv-chat="${c.chat_id}">✨ Кинуть мотивацию</button>
+            <button type="button" class="btn-secondary" data-adm-motiv-chat="${c.chat_id}" data-adm-motiv-leg="1">🏆 Мак</button>
+          </div>
         </div>`;
     })
     .join("");
@@ -905,10 +944,25 @@ document.addEventListener("click", (event) => {
     return;
   }
 
-  // Админ: отправить мотивацию в конкретный чат
+  // Админ: отправить мотивацию в конкретный чат или себе в личку (обычную или легендарную Мак)
   const motivChat = event.target.closest("[data-adm-motiv-chat]");
   if (motivChat) {
-    adminAct({ action: "send_motivation", chat_id: Number(motivChat.dataset.admMotivChat) });
+    const target = motivChat.dataset.admMotivChat;
+    const legendary = motivChat.dataset.admMotivLeg === "1";
+    adminAct({
+      action: "send_motivation",
+      chat_id: target === "me" ? "me" : Number(target),
+      legendary,
+    });
+    return;
+  }
+
+  // Админ: отправить мотивацию во все чаты с подтверждением
+  const motivAll = event.target.closest("[data-adm-motiv-all]");
+  if (motivAll) {
+    if (confirm("Отправить мотивацию сразу во ВСЕ подключённые чаты?")) {
+      adminAct({ action: "send_motivation" });
+    }
     return;
   }
 

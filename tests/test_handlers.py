@@ -45,9 +45,17 @@ class FakeBot:
         self.sent.append({"chat_id": chat_id, "text": text, "keyboard": keyboard, "effect_id": effect_id})
         return {"message_id": 500 + len(self.sent)}
 
-    def send_photo(self, chat_id, photo, caption="", keyboard=None, filename="photo.jpg"):
+    def send_photo(self, chat_id, photo, caption="", keyboard=None, filename="photo.jpg", effect_id=None):
         self.photos = getattr(self, "photos", [])
-        self.photos.append({"chat_id": chat_id, "photo": photo, "caption": caption, "filename": filename})
+        self.photos.append(
+            {
+                "chat_id": chat_id,
+                "photo": photo,
+                "caption": caption,
+                "filename": filename,
+                "effect_id": effect_id,
+            }
+        )
         return {"message_id": 700 + len(self.photos)}
 
     def edit_message(self, chat_id, message_id, text, keyboard=None):
@@ -768,7 +776,7 @@ def test_self_reset_requires_confirmation_and_updates_pin(env):
     assert any(e["chat_id"] == CHAT["id"] for e in bot.edits)
 
 
-def test_daily_motivation_and_admin_photo_broadcast():
+def test_daily_motivation_and_admin_photo_broadcast(monkeypatch):
     from streakbot import motivation
 
     store = Storage(":memory:")
@@ -778,16 +786,51 @@ def test_daily_motivation_and_admin_photo_broadcast():
     app = BotApp(store, bot, service=service, clock=clock, admin_ids={100})
     app.handle(message(7, "/join", "Вера"))
 
-    # Ежедневная мотивация в 12:00 отправляется ровно 1 раз в день
+    # По умолчанию авто-отправка мотивации на паузе (пока админ не даст отмашку)
+    assert motivation.AUTO_MOTIVATION_ENABLED is False
+    sent_paused = len(bot.sent) + len(getattr(bot, "photos", []))
+    app.tick()
+    assert len(bot.sent) + len(getattr(bot, "photos", [])) == sent_paused
+
+    # Когда авто-отправка включена, срабатывает 1 раз в рандомную минуту окна
+    monkeypatch.setattr(motivation, "AUTO_MOTIVATION_ENABLED", True)
+    target_min = motivation.random_minute_for_window(CHAT["id"], DAY, "day", 11 * 60 + 30, 14 * 60)
+    clock.hour, clock.minute = divmod(target_min, 60)
     sent_before = len(bot.sent) + len(getattr(bot, "photos", []))
     app.tick()
     app.tick()
     sent_after = len(bot.sent) + len(getattr(bot, "photos", []))
     assert sent_after == sent_before + 1
 
-    # Все 4 картинки мотивации на месте
-    for img in ("mac_temptation.jpg", "zhirmax_stop.jpg", "discipline_lockin.jpg", "unbothered_vibe.jpg"):
-        assert (motivation.ASSETS_DIR / img).is_file()
+    # Ручная отправка в конкретный чат через админку (adm:motchat:<chat_id>)
+    before_manual = len(bot.sent) + len(getattr(bot, "photos", []))
+    app.handle(press(100, f"adm:motchat:{CHAT['id']}", {"id": 100, "type": "private"}, start=50))
+    assert len(bot.sent) + len(getattr(bot, "photos", [])) == before_manual + 1
+
+    # Картинка есть ТОЛЬКО у 2 легендарных карточек про Мак; остальные 18 — без картинок
+    with_images = [m for m in motivation.MOTIVATIONS if m[4] is not None]
+    legendary_items = [m for m in motivation.MOTIVATIONS if m[5]]
+    assert len(with_images) == 2
+    assert with_images == legendary_items
+    assert all(m[4] == "mac_temptation.jpg" for m in legendary_items)
+    assert (motivation.ASSETS_DIR / "mac_temptation.jpg").is_file()
+
+    # Легендарная мотивация (Мак) в чат шлёт слот-анимацию 🎰 + фото + большую реакцию 🏆
+    dices_before = len(bot.dices)
+    photos_before = len(getattr(bot, "photos", []))
+    app.handle(press(100, f"adm:motchat:leg:{CHAT['id']}", {"id": 100, "type": "private"}, start=50))
+    assert len(bot.dices) == dices_before + 1
+    assert bot.dices[-1]["emoji"] == "🎰"
+    assert len(bot.photos) == photos_before + 1
+    assert "ЛЕГЕНДАРНАЯ МОТИВАЦИЯ" in bot.photos[-1]["caption"]
+    assert bot.reactions[-1]["emoji"] == "🏆"
+
+    # А в личку легендарная (Мак) дополнительно летит с эффектом конфетти EFFECT_PARTY
+    from streakbot.telegram import EFFECT_PARTY
+
+    app.handle(press(100, "adm:motchat:leg:me", {"id": 100, "type": "private"}, start=50))
+    assert bot.photos[-1]["chat_id"] == 100
+    assert bot.photos[-1]["effect_id"] == EFFECT_PARTY
 
     # Админ отправляет фото с подписью через /admin -> рассылка
     app.handle(press(100, "adm:broadcast", {"id": 100, "type": "private"}, start=50))

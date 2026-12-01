@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#050507">
 <title>ЖирмаксDiscipline</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
 <div class="glow" aria-hidden="true"></div>
@@ -229,7 +229,17 @@
           <button type="button" class="btn-primary" id="adm-refresh-pins">Обновить лидерборды</button>
           <button type="button" class="btn-secondary" id="adm-ask-all">Разослать опрос</button>
         </div>
-        <button type="button" class="btn-secondary full" id="adm-send-motiv" style="margin-top:8px">✨ Отправить мотивацию в чаты</button>
+      </div>
+
+      <div class="card">
+        <div class="row between card-head">
+          <h2><span class="h2-ico">✨</span>Мотивация по чатам</h2>
+          <span class="chip" id="adm-motiv-status">пауза</span>
+        </div>
+        <p class="setting-desc" style="margin:0 0 10px" id="adm-motiv-desc">
+          Плановые рандом-окна: 11:30–14:00 и 17:30–19:20. Сейчас авто-отправка на паузе — проверяй по одному чату ниже.
+        </p>
+        <div class="adm-list" id="adm-motiv-chats"></div>
       </div>
 
       <div class="card">
@@ -375,6 +385,6 @@
 </nav>
 
 <div class="toast" id="toast" role="status"></div>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

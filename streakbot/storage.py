@@ -597,16 +597,18 @@ class Storage:
             is not None
         )
 
-    def was_motivated(self, chat_id, day):
+    def was_motivated(self, chat_id, day, slot="day"):
+        key = f"{day}:{slot}" if slot else day
         return (
             self.conn.execute(
-                "SELECT 1 FROM motivations WHERE chat_id=? AND day=?", (chat_id, day)
+                "SELECT 1 FROM motivations WHERE chat_id=? AND day=?", (chat_id, key)
             ).fetchone()
             is not None
         )
 
-    def mark_motivated(self, chat_id, day):
+    def mark_motivated(self, chat_id, day, slot="day"):
+        key = f"{day}:{slot}" if slot else day
         self.conn.execute(
-            "INSERT OR IGNORE INTO motivations(chat_id, day) VALUES(?,?)", (chat_id, day)
+            "INSERT OR IGNORE INTO motivations(chat_id, day) VALUES(?,?)", (chat_id, key)
         )
         self.conn.commit()

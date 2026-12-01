@@ -161,7 +161,7 @@ class Bot:
             )
         return payload["result"]
 
-    def send_photo(self, chat_id, photo, caption="", keyboard=None, filename="photo.jpg"):
+    def send_photo(self, chat_id, photo, caption="", keyboard=None, filename="photo.jpg", effect_id=None):
         """Отправляет фото: photo может быть file_id/URL (str), Path или bytes."""
         is_bytes = isinstance(photo, (bytes, bytearray))
         if isinstance(photo, Path):
@@ -169,27 +169,31 @@ class Bot:
             photo = photo.read_bytes()
             is_bytes = True
 
-        def _send(cap, kb):
+        def _send(cap, kb, eff):
             if is_bytes:
                 fields = {"chat_id": chat_id, "parse_mode": "HTML"}
                 if cap:
                     fields["caption"] = cap
                 if kb:
                     fields["reply_markup"] = kb
+                if eff:
+                    fields["message_effect_id"] = eff
                 return self._call_multipart("sendPhoto", fields, "photo", filename, bytes(photo))
             params = {"chat_id": chat_id, "photo": photo, "parse_mode": "HTML"}
             if cap:
                 params["caption"] = cap
             if kb:
                 params["reply_markup"] = kb
+            if eff:
+                params["message_effect_id"] = eff
             return self.call("sendPhoto", params)
 
         try:
-            return _send(caption, keyboard)
+            return _send(caption, keyboard, effect_id)
         except ApiError as error:
             if not _is_optional_feature_error(error):
                 raise
-            return _send(strip_custom_markup(caption), strip_button_icons(keyboard))
+            return _send(strip_custom_markup(caption), strip_button_icons(keyboard), None)
 
     def edit_message(self, chat_id, message_id, text, keyboard=None):
         params = {

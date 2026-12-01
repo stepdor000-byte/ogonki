@@ -603,10 +603,19 @@ def mat_burned_text(user_id, name, username="", custom=None):
 
 
 def motivation_text(item, custom=None):
-    tag = "😂 Мотивация дня" if item.get("kind") == "funny" else "Мотивация дня"
+    ico = item.get("emoji") or em("fire", custom)
+    tag = item.get("tag") or "#дисциплина"
+    if item.get("legendary"):
+        return (
+            f"{em('crown', custom)} <b>ЛЕГЕНДАРНАЯ МОТИВАЦИЯ</b> {em('spark', custom)}\n"
+            f"{ico} <b>{esc(item['title'])}</b>  ·  <code>{esc(tag)}</code>\n\n"
+            f"<blockquote>{ico} {item['body']}</blockquote>\n\n"
+            f"<i>🏆 Редкий дроп · {em('fire', custom)} {BRAND}</i>"
+        )
     return (
-        f"{em('spark', custom)} <b>{esc(item['title'])}</b> · <i>{tag}</i>\n\n"
-        f"<blockquote>{item['body']}</blockquote>"
+        f"{em('spark', custom)} <b>{esc(item['title'])}</b>  ·  <code>{esc(tag)}</code>\n\n"
+        f"<blockquote>{ico} {item['body']}</blockquote>\n\n"
+        f"<i>{em('fire', custom)} {BRAND} · держим серию</i>"
     )
 
 
@@ -893,6 +902,66 @@ def admin_emojis_keyboard(custom=None):
             btn("В меню", callback_data="adm:home"),
         ]
     )
+    return {"inline_keyboard": rows}
+
+
+def admin_motivate_text(chats, auto_enabled=False, custom=None):
+    status = "включена (11:30–14:00 и 17:30–19:20)" if auto_enabled else "на паузе — ждёт твоей отмашки (окна 11:30–14:00 и 17:30–19:20)"
+    return (
+        f"{em('fire', custom)} <b>Отправка мотивации</b>\n"
+        f"<i>Авто-отправка по времени: {status}</i>\n\n"
+        f"<blockquote>Выбери чат ниже, чтобы проверить обычную мотивацию (текст) или <b>🏆 Мак</b> — легендарную мотивацию с картинкой и анимацией (выпадает редко, 15%).</blockquote>"
+    )
+
+
+def admin_motivate_keyboard(chats, custom=None):
+    rows = [
+        [
+            btn(
+                "Тест мне в личку",
+                style="primary",
+                icon="spark",
+                custom=custom,
+                callback_data="adm:motchat:me",
+            ),
+            btn(
+                "🏆 Мак в личку",
+                style="primary",
+                callback_data="adm:motchat:leg:me",
+            ),
+        ]
+    ]
+    for chat in chats:
+        title = chat["title"] or f"Чат {chat['chat_id']}"
+        rows.append(
+            [
+                btn(
+                    f"В чат: {title}",
+                    style="success",
+                    icon="chat",
+                    custom=custom,
+                    callback_data=f"adm:motchat:{chat['chat_id']}",
+                ),
+                btn(
+                    "🏆 Мак",
+                    style="primary",
+                    callback_data=f"adm:motchat:leg:{chat['chat_id']}",
+                ),
+            ]
+        )
+    if chats:
+        rows.append(
+            [
+                btn(
+                    "Отправить во все чаты сразу",
+                    style="danger",
+                    icon="fire",
+                    custom=custom,
+                    callback_data="adm:motchat:all",
+                )
+            ]
+        )
+    rows.append([btn("В меню админа", callback_data="adm:home")])
     return {"inline_keyboard": rows}
 
 

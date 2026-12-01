@@ -693,29 +693,56 @@ class BotApp:
             return
         self.send_motivation(chat["chat_id"])
 
-    def send_motivation(self, chat_id, seed=None):
+    def send_motivation(self, chat_id, seed=None, legendary=None):
         ce = self.custom_emojis()
-        item = motivation.pick_motivation(seed=seed)
+        item = motivation.pick_motivation(seed=seed, legendary=legendary)
         text = render.motivation_text(item, custom=ce)
-        img = item.get("image_path")
-        if img and hasattr(self.bot, "send_photo"):
+        is_private = int(chat_id) > 0
+        if item.get("legendary"):
+            # Отдельная анимация для легендарной мотивации про Мак:
+            # 1) слот-машина 🎰 (играет и в группах, и в личке)
+            # 2) фото Мака с конфетти EFFECT_PARTY (в личке)
+            # 3) большая анимированная реакция 🏆 прямо на сообщении
             try:
-                self.bot.send_photo(chat_id, img, caption=text)
-                return True
+                self.bot.send_dice(chat_id, emoji="🎰")
             except ApiError as error:
-                print(f"мотивация фото {chat_id}: {error.description}")
-        self.bot.send_message(chat_id, text)
-        return True
+                print(f"мотивация анимация {chat_id}: {error.description}")
+            img = item.get("image_path")
+            msg = None
+            if img and hasattr(self.bot, "send_photo"):
+                try:
+                    msg = self.bot.send_photo(
+                        chat_id,
+                        img,
+                        caption=text,
+                        effect_id=EFFECT_PARTY if is_private else None,
+                    )
+                except ApiError as error:
+                    print(f"мотивация фото {chat_id}: {error.description}")
+            if msg is None:
+                msg = self.bot.send_message(
+                    chat_id, text, effect_id=EFFECT_PARTY if is_private else None
+                )
+            if isinstance(msg, dict) and msg.get("message_id"):
+                self.try_react(chat_id, msg["message_id"], "🏆")
+            return item
 
-    def send_motivation_to_all(self, chat_id=None):
+        self.bot.send_message(
+            chat_id,
+            text,
+            effect_id=EFFECT_FIRE if is_private else None,
+        )
+        return item
+
+    def send_motivation_to_all(self, chat_id=None, legendary=None):
         if chat_id is not None:
-            self.send_motivation(int(chat_id))
+            self.send_motivation(int(chat_id), legendary=legendary)
             return 1
         groups = [c for c in self.store.chats() if c["is_group"]]
         sent = 0
         for group in groups:
             try:
-                self.send_motivation(group["chat_id"])
+                self.send_motivation(group["chat_id"], legendary=legendary)
                 sent += 1
             except ApiError as error:
                 print(f"мотивация {group['chat_id']}: {error.description}")
@@ -1332,8 +1359,42 @@ class BotApp:
             return
 
         if action == "motivate":
-            sent = self.send_motivation_to_all()
-            self.bot.answer_callback_query(callback_id, f"Мотивация отправлена в {sent} чатов 🔥", show_alert=True)
+            groups = [c for c in self.store.chats() if c["is_group"]]
+            self.bot.answer_callback_query(callback_id)
+            self.bot.edit_message(
+                chat_id,
+                message_id,
+                render.admin_motivate_text(
+                    groups, auto_enabled=motivation.AUTO_MOTIVATION_ENABLED, custom=ce
+                ),
+                keyboard=render.admin_motivate_keyboard(groups, custom=ce),
+            )
+            return
+
+        if action == "motchat" and len(parts) > 2:
+            if parts[2] == "leg" and len(parts) > 3:
+                target = parts[3]
+                if target == "me":
+                    self.send_motivation(admin_id, legendary=True)
+                    self.bot.answer_callback_query(callback_id, "🏆 Легендарная (Мак) отправлена в личку!")
+                else:
+                    self.send_motivation(int(target), legendary=True)
+                    self.bot.answer_callback_query(
+                        callback_id, "🏆 Легендарная (Мак) отправлена в чат!", show_alert=True
+                    )
+                return
+            target = parts[2]
+            if target == "me":
+                self.send_motivation(admin_id)
+                self.bot.answer_callback_query(callback_id, "Тест отправлен тебе в личку 🔥")
+            elif target == "all":
+                sent = self.send_motivation_to_all()
+                self.bot.answer_callback_query(
+                    callback_id, f"Мотивация отправлена во все чаты ({sent}) 🔥", show_alert=True
+                )
+            else:
+                self.send_motivation(int(target))
+                self.bot.answer_callback_query(callback_id, "Мотивация отправлена в выбранный чат 🔥", show_alert=True)
             return
 
         if action == "emojis":
@@ -1552,18 +1613,21 @@ class BotApp:
             self.tick_losses(chat)
 
     def tick_motivation(self, chat):
-        hour = chat_field(chat, "motiv_hour")
-        if hour is None or not self.store.members(chat["chat_id"]):
+        if not motivation.AUTO_MOTIVATION_ENABLED:
+            return
+        if chat_field(chat, "motiv_hour") is None or not self.store.members(chat["chat_id"]):
             return
         local = self.clock(chat["timezone"])
-        if local.hour != int(hour):
-            return
         day = logic.day_str(local.date())
-        if self.store.was_motivated(chat["chat_id"], day):
+        now_minutes = local.hour * 60 + local.minute
+        slot = motivation.due_slot(chat["chat_id"], day, now_minutes)
+        if slot is None:
+            return
+        if self.store.was_motivated(chat["chat_id"], day, slot=slot):
             return
         try:
-            self.send_motivation(chat["chat_id"], seed=f"{chat['chat_id']}:{day}")
-            self.store.mark_motivated(chat["chat_id"], day)
+            self.send_motivation(chat["chat_id"], seed=f"{chat['chat_id']}:{day}:{slot}")
+            self.store.mark_motivated(chat["chat_id"], day, slot=slot)
         except ApiError as error:
             print(f"мотивация {chat['chat_id']}: {error.description}")
 
