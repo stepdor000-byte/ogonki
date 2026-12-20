@@ -13,7 +13,7 @@ def main():
     store = Storage(os.environ.get("STREAKS_DB", "streaks.db"))
     service = Service(store, timezone=os.environ.get("BOT_TZ", "Europe/Moscow"))
     bot = Bot(token) if token else None
-    app = BotApp(store, bot, service=service, webapp_url=resolve_webapp_url())
+    app = BotApp(store, bot, service=service, webapp_url=resolve_webapp_url(), async_io=True)
     miniapp = MiniApp(
         store,
         service,
@@ -22,6 +22,7 @@ def main():
         pinner=app.refresh_pins,
         bot=bot,
         bot_app=app,
+        async_refresh=True,
     )
     port = int(os.environ.get("PORT", "3000"))
     server = serve(miniapp, port)

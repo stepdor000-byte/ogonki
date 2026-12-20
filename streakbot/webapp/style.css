@@ -1085,3 +1085,135 @@ textarea { resize: vertical; min-height: 76px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- командный огонёк, титулы, пинк, теплокарта, дуэли, искры ---------- */
+
+.team-banner {
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02));
+  border-color: var(--line-strong);
+}
+.team-banner[hidden] { display: none; }
+.team-title { font-size: 14.5px; font-weight: 800; color: #fff; }
+
+.who-title {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--silver);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.nudge-btn {
+  margin-left: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: #fff;
+  border-radius: 999px;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.nudge-btn:disabled { opacity: 0.45; cursor: default; }
+
+.hm-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.hm-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+.hm-cell {
+  aspect-ratio: 1;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+.hm-cell.is-empty { background: transparent; border-color: transparent; }
+.hm-cell.is-all { background: #f5f5f7; color: #09090c; border-color: #fff; }
+.hm-cell.is-part { background: rgba(255, 255, 255, 0.22); color: #fff; border-color: rgba(255, 255, 255, 0.35); }
+.hm-cell.is-mat { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-line); }
+.hm-cell.is-future { opacity: 0.28; }
+.hm-cell.is-today { outline: 2px solid #fff; outline-offset: 1px; }
+
+.hm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.hm-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.hm-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; background: var(--surface-2); border: 1px solid var(--line); }
+.hm-dot.is-all { background: #f5f5f7; border-color: #fff; }
+.hm-dot.is-part { background: rgba(255, 255, 255, 0.28); }
+.hm-dot.is-mat { background: var(--danger-bg); border-color: var(--danger-line); }
+
+.title-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.title-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 9px 10px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.title-btn b { font-size: 12.5px; }
+.title-btn small { font-size: 10.5px; color: var(--muted); }
+.title-btn.is-active { background: #f5f5f7; color: #09090c; border-color: #fff; }
+.title-btn.is-active small { color: #3f3f46; }
+.title-btn.is-locked { opacity: 0.42; cursor: not-allowed; }
+
+.duel-list { display: grid; gap: 8px; margin-top: 12px; }
+.duel-item {
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.duel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 750; font-size: 13px; }
+.duel-sub { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+.duel-actions { display: flex; gap: 8px; margin-top: 8px; }
+
+.spark-burst {
+  position: fixed;
+  pointer-events: none;
+  z-index: 95;
+  font-size: 18px;
+  animation: sparkFly 680ms cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
+}
+@keyframes sparkFly {
+  0% { opacity: 1; transform: translate(0, 0) scale(0.7); }
+  100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(1.25); }
+}

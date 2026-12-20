@@ -813,25 +813,38 @@ def test_daily_motivation_and_admin_photo_broadcast(monkeypatch):
     app.handle(press(100, f"adm:motchat:{CHAT['id']}", {"id": 100, "type": "private"}, start=50))
     assert len(bot.sent) + len(getattr(bot, "photos", [])) == before_manual + 1
 
-    # Всего 38 карточек с 4 редкостями; картинки есть ТОЛЬКО у 5 легендарных карточек (Мак + анти-жирмаксинг + lock in + люкс)
-    assert len(motivation.MOTIVATIONS) == 38
-    with_images = [m for m in motivation.MOTIVATIONS if m[4] is not None]
-    legendary_items = [m for m in motivation.MOTIVATIONS if m[5] == "legendary"]
-    assert len(with_images) == 5
-    assert with_images == legendary_items
-    for item in legendary_items:
-        assert (motivation.ASSETS_DIR / item[4]).is_file()
-    assert len(motivation.BY_RARITY["epic"]) == 8
-    assert len(motivation.BY_RARITY["rare"]) == 10
-    assert len(motivation.BY_RARITY["common"]) == 15
+    # Всего 40 чистых карточек БЕЗ МАТОВ с 4 редкостями и 12 уникальными фотками
+    from streakbot import mat as mat_mod
 
-    # Эпическая и редкая карточки приходят со своими бейджами и большими реакциями
+    assert len(motivation.MOTIVATIONS) == 40
+    for item in motivation.all_motivations():
+        assert not mat_mod.has_mat(item["title"])
+        assert not mat_mod.has_mat(item["body"])
+        if item["image_name"]:
+            assert item["image_path"] is not None and item["image_path"].is_file()
+    assert len(motivation.BY_RARITY["legendary"]) == 8
+    assert len(motivation.BY_RARITY["epic"]) == 10
+    assert len(motivation.BY_RARITY["rare"]) == 10
+    assert len(motivation.BY_RARITY["common"]) == 12
+    assert (motivation.ASSETS_DIR / "lion_girls.jpg").is_file()
+    assert (motivation.ASSETS_DIR / "podruga_ray.jpg").is_file()
+    assert (motivation.ASSETS_DIR / "petrik_kapusta.jpg").is_file()
+    assert (motivation.ASSETS_DIR / "zayka_neobychno.jpg").is_file()
+
+    # Эпическая (с фото) и редкая карточки приходят со своими бейджами и большими реакциями
     app.send_motivation(CHAT["id"], rarity="epic")
-    assert "ЭПИЧЕСКАЯ МОТИВАЦИЯ" in bot.sent[-1]["text"]
+    assert "ЭПИЧЕСКАЯ МОТИВАЦИЯ" in bot.photos[-1]["caption"]
     assert bot.reactions[-1]["emoji"] == "🤩"
     app.send_motivation(CHAT["id"], rarity="rare")
-    assert "РЕДКАЯ МОТИВАЦИЯ" in bot.sent[-1]["text"]
     assert bot.reactions[-1]["emoji"] == "⚡"
+
+    # Каталог всех 40 мотиваций отправляется админу в Telegram командой /motivlist
+    sent_cat = len(bot.sent)
+    app.handle(private(100, "/motivlist", "Админ"))
+    assert len(bot.sent) > sent_cat
+    joined = "\n".join(m["text"] for m in bot.sent[sent_cat:])
+    assert "Лев на связи, девочки" in joined
+    assert "Моя подруга — мой рай, иншаллах" in joined
 
     # Легендарная мотивация (Мак) в чат шлёт слот-анимацию 🎰 + фото + большую реакцию 🏆
     dices_before = len(bot.dices)
@@ -870,3 +883,69 @@ def test_daily_motivation_and_admin_photo_broadcast(monkeypatch):
         and "Девочки, держим огонёк!" in p["caption"]
         for p in getattr(bot, "photos", [])
     )
+
+
+def test_team_streak_titles_nudge_duels_recap_heatmap_and_mat_counter():
+    from streakbot.miniapp import MiniApp
+
+    store = Storage(":memory:")
+    bot = FakeBot()
+    clock = Clock(hour=20, minute=40)
+    service = Service(store, clock=clock)
+    app = BotApp(store, bot, service=service, clock=clock, admin_ids={100})
+    mini = MiniApp(store, service, bot=bot, bot_app=app, admin_ids={100})
+
+    # Два игрока вступают и открывают личку
+    app.handle(message(7, "/join", "Вера"))
+    app.handle(message(8, "/join", "Аня"))
+    app.handle(private(7, "/start", "Вера"))
+    app.handle(private(8, "/start", "Аня"))
+
+    # Общий огонёк чата НЕ растёт при 1 закрывшемся, но растёт при >= 2!
+    store.mark(7, "pp", DAY, 1, "dm", CHAT["id"])
+    ts1 = service.chat_team_streak(CHAT["id"], DAY)
+    assert ts1["streak"] == 0 and ts1["today_done"] == 1
+    store.mark(8, "pp", DAY, 1, "dm", CHAT["id"])
+    ts2 = service.chat_team_streak(CHAT["id"], DAY)
+    assert ts2["streak"] == 1 and ts2["lit_today"] is True
+
+    # Титулы: открыт "spark" по умолчанию, "diva" открывается при 3 днях ПП
+    store.set_streak(7, "pp", 3, DAY)
+    mini.set_title(7, "diva", CHAT["id"])
+    assert service.profile(7, DAY)["title"] == "💅 Дива ПП"
+    text, _ = app.leaderboard_payload(store.chat(CHAT["id"]))
+    assert "💅 Дива ПП" in text
+    assert "Огонёк чата: 1 дн." in text
+
+    # Пинк друга (Nudge): добавим 3-го игрока без отметки
+    app.handle(message(9, "/join", "Даша"))
+    app.handle(private(9, "/start", "Даша"))
+    mini.nudge_friend(7, 9, CHAT["id"])
+    assert any(m["chat_id"] == 9 and "Пинг от Вера" in m["text"] for m in bot.sent)
+    with pytest.raises(ValueError):
+        mini.nudge_friend(7, 9, CHAT["id"])  # второй раз за день нельзя
+
+    # Счётчик матов (1/2 warn + 2/2 burn) и воскресные итоги недели
+    app.handle(message(9, "ну блять", "Даша"))
+    app.handle(message(9, "сука пиздец", "Даша"))
+    stats = store.mat_stats_for_user(9)
+    assert stats["warns"] == 1 and stats["burns"] == 1 and stats["total"] == 2
+    recap = app.send_weekly_recap(CHAT["id"], DAY)
+    assert recap["top_mat"]["user_id"] == 9
+    assert "Итоги недели" in bot.sent[-1]["text"]
+    assert "Главный матершинник" in bot.sent[-1]["text"]
+
+    # Дуэль 1 на 1: создание -> принятие -> отображение в MiniApp state
+    mini.duel_action(7, {"action": "create", "chat_id": CHAT["id"], "opponent_id": 8, "habit": "pp"})
+    duels = store.duels_for_chat(CHAT["id"])
+    assert len(duels) == 1 and duels[0]["status"] == "pending"
+    mini.duel_action(8, {"action": "accept", "duel_id": duels[0]["id"]})
+    assert store.duel(duels[0]["id"])["status"] == "active"
+
+    # Теплокарта за месяц в MiniApp state (закроем обе привычки — идеальный день -> pct > 0)
+    store.mark(7, "mat", DAY, 1, "dm", CHAT["id"])
+    st = mini.state(7, CHAT["id"])
+    assert st["month"]["pct"] > 0
+    assert len(st["month"]["days"]) >= 28
+    assert st["chats"][0]["team_streak"]["streak"] == 1
+    assert len(st["chats"][0]["duels"]) == 1

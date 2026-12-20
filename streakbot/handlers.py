@@ -1,6 +1,7 @@
 import math
 import os
 import re
+import threading
 from datetime import timedelta
 
 from . import logic, mat, motivation, render
@@ -134,6 +135,7 @@ class BotApp:
         clock=None,
         admin_ids=None,
         admin_usernames=None,
+        async_io=False,
     ):
         self.store = storage
         self.bot = bot
@@ -141,6 +143,7 @@ class BotApp:
         self.webapp_url = webapp_url
         self.clock = clock or local_now
         self.offset = None
+        self.async_io = bool(async_io)
         self.admin_ids = (
             set(admin_ids)
             if admin_ids is not None
@@ -152,6 +155,20 @@ class BotApp:
             else parse_admin_usernames(os.environ.get("ADMIN_USERNAMES", "fishingsol"))
         )
         self.admin_pending = {}
+        self._last_message = None
+
+    def _spawn(self, fn, *args, **kwargs):
+        if not self.async_io:
+            fn(*args, **kwargs)
+            return
+
+        def _runner():
+            try:
+                fn(*args, **kwargs)
+            except Exception as error:
+                print(f"фоновая задача {getattr(fn, '__name__', fn)}: {error!r}")
+
+        threading.Thread(target=_runner, daemon=True).start()
 
     def custom_emojis(self):
         return self.store.custom_emojis()
@@ -249,6 +266,7 @@ class BotApp:
         head, _, arg = text.partition(" ")
         command = head.split("@")[0].lower()
         arg = arg.strip()
+        self._last_message = message
 
         self.dispatch(chat, sender, command, arg, is_private, message.get("message_id"))
 
@@ -290,6 +308,15 @@ class BotApp:
         "/обнулить": "reset",
         "/motivate": "motivate",
         "/мотивация": "motivate",
+        "/motivlist": "motivlist",
+        "/title": "title",
+        "/титул": "title",
+        "/nudge": "nudge",
+        "/пнуть": "nudge",
+        "/duel": "duel",
+        "/дуэль": "duel",
+        "/recap": "recap",
+        "/итоги": "recap",
     }
 
     def dispatch(self, chat, sender, command, arg, is_private, message_id=None):
@@ -699,16 +726,12 @@ class BotApp:
         text = render.motivation_text(item, custom=ce)
         is_private = int(chat_id) > 0
         item_rarity = item.get("rarity") or ("legendary" if item.get("legendary") else "common")
+        img = item.get("image_path")
         if item_rarity == "legendary":
-            # Отдельная анимация для легендарной мотивации про Мак:
-            # 1) слот-машина 🎰 (играет и в группах, и в личке)
-            # 2) фото Мака с конфетти EFFECT_PARTY (в личке)
-            # 3) большая анимированная реакция 🏆 прямо на сообщении
             try:
                 self.bot.send_dice(chat_id, emoji="🎰")
             except ApiError as error:
                 print(f"мотивация анимация {chat_id}: {error.description}")
-            img = item.get("image_path")
             msg = None
             if img and hasattr(self.bot, "send_photo"):
                 try:
@@ -731,11 +754,173 @@ class BotApp:
         effect = None
         if is_private:
             effect = EFFECT_HEART if item_rarity == "epic" else EFFECT_FIRE
-        msg = self.bot.send_message(chat_id, text, effect_id=effect)
+        msg = None
+        if img and hasattr(self.bot, "send_photo"):
+            try:
+                msg = self.bot.send_photo(chat_id, img, caption=text, effect_id=effect)
+            except ApiError as error:
+                print(f"мотивация фото {chat_id}: {error.description}")
+        if msg is None:
+            msg = self.bot.send_message(chat_id, text, effect_id=effect)
         react_emoji = (item.get("rarity_meta") or {}).get("reaction")
         if react_emoji and isinstance(msg, dict) and msg.get("message_id"):
             self.try_react(chat_id, msg["message_id"], react_emoji)
         return item
+
+    def send_motivation_catalog(self, chat_id):
+        ce = self.custom_emojis()
+        items = motivation.all_motivations()
+        chunks = render.motivation_catalog_chunks(items, custom=ce)
+        for chunk in chunks:
+            self.bot.send_message(chat_id, chunk)
+        return len(items)
+
+    def cmd_motivlist(self, chat, sender, arg, is_private):
+        if not self.is_admin(sender):
+            self.bot.send_message(chat["chat_id"], "Доступ только для администратора.")
+            return
+        target = sender.get("id") if not is_private else chat["chat_id"]
+        self.send_motivation_catalog(target)
+        if not is_private:
+            self.bot.send_message(chat["chat_id"], "Отправил всю базу мотиваций (40 шт.) тебе в личку 📩")
+
+    def cmd_title(self, chat, sender, arg, is_private):
+        user_id = sender.get("id")
+        if not user_id:
+            return
+        if not is_private:
+            self.bot.send_message(
+                chat["chat_id"],
+                "Выбрать красивый титул можно в личке с ботом (<code>/title</code>) или в приложении во вкладке «Профиль».",
+            )
+            return
+        ce = self.custom_emojis()
+        day = self.service.day_for()
+        profile = self.service.profile(user_id, day, display_name(sender))
+        self.bot.send_message(
+            chat["chat_id"],
+            render.title_choose_text(profile, custom=ce),
+            keyboard=render.title_choose_keyboard(profile, custom=ce),
+            effect_id=EFFECT_LIKE,
+        )
+
+    def nudge_user(self, from_user_id, from_name, target_user_id, chat_id=None):
+        if int(from_user_id) == int(target_user_id):
+            raise ValueError("себя пинать не нужно")
+        chats = self.store.chats_of(target_user_id)
+        chat = next((c for c in chats if c["chat_id"] == chat_id), chats[0] if chats else None)
+        day = self.service.day_for(chat)
+        if self.store.last_answer(target_user_id) == day:
+            raise ValueError("уже отметилась сегодня")
+        if self.store.was_nudged(from_user_id, target_user_id, day):
+            raise ValueError("ты уже пинал(а) её сегодня")
+        target = self.store.user(target_user_id)
+        if not target or not target["dm"]:
+            raise ValueError("у игрока не открыта личка с ботом")
+        ce = self.custom_emojis()
+        self.bot.send_message(
+            target_user_id,
+            render.nudge_dm_text(from_name, target["name"], day, custom=ce),
+            keyboard=self.dm_keyboard_for(target_user_id, day),
+            effect_id=EFFECT_FIRE,
+        )
+        self.store.mark_nudged(from_user_id, target_user_id, day)
+        return target["name"]
+
+    def cmd_nudge(self, chat, sender, arg, is_private):
+        if is_private:
+            self.bot.send_message(chat["chat_id"], "Команда <code>/nudge</code> работает в групповом чате или через приложение.")
+            return
+        chat_id = chat["chat_id"]
+        day = self.service.day_for(chat)
+        ce = self.custom_emojis()
+        members = self.store.members(chat_id)
+        pending = [
+            m for m in members
+            if m["user_id"] != sender.get("id") and self.store.last_answer(m["user_id"]) != day
+        ]
+        self.bot.send_message(
+            chat_id,
+            render.nudge_menu_text(pending, custom=ce),
+            keyboard=render.nudge_menu_keyboard(pending, custom=ce),
+        )
+
+    def create_duel_challenge(self, chat_id, challenger_id, opponent_id, habit="both"):
+        if int(challenger_id) == int(opponent_id):
+            raise ValueError("нельзя вызвать на дуэль самого себя")
+        if habit not in ("both", "pp", "mat"):
+            habit = "both"
+        chat = self.store.chat(chat_id)
+        day = self.service.day_for(chat)
+        end_day = logic.day_str(logic.to_date(day) + timedelta(days=6))
+        existing = self.store.duels_for_chat(chat_id, statuses=("pending", "active"))
+        pair = {int(challenger_id), int(opponent_id)}
+        for d in existing:
+            if {d["challenger_id"], d["opponent_id"]} == pair:
+                raise ValueError("между вами уже идёт дуэль или висит вызов")
+        row = self.store.create_duel(chat_id, int(challenger_id), int(opponent_id), habit, day, end_day)
+        summary = self.service.duel_summary(row, day)
+        ce = self.custom_emojis()
+        msg = self.bot.send_message(
+            chat_id,
+            render.duel_invite_text(summary, custom=ce),
+            keyboard=render.duel_invite_keyboard(row["id"], custom=ce),
+        )
+        if isinstance(msg, dict) and msg.get("message_id"):
+            self.store.update_duel(row["id"], message_id=msg["message_id"])
+        return summary
+
+    def cmd_duel(self, chat, sender, arg, is_private):
+        if is_private:
+            self.bot.send_message(
+                chat["chat_id"],
+                "Вызвать на дуэль можно в групповом чате (ответом на сообщение подруги: <code>/duel</code>) или прямо в приложении во вкладке «Чаты».",
+            )
+            return
+        chat_id = chat["chat_id"]
+        reply = (self._last_message or {}).get("reply_to_message") or {}
+        target = reply.get("from") or {}
+        opp_id = target.get("id")
+        if not opp_id or target.get("is_bot"):
+            self.bot.send_message(
+                chat_id,
+                "⚔️ Чтобы вызвать подругу на дуэль на 7 дней, ответь на её сообщение командой <code>/duel</code> "
+                "(или <code>/duel pp</code> / <code>/duel mat</code>). Также дуэли можно кидать в приложении!",
+            )
+            return
+        self.store.join(chat_id, sender["id"], display_name(sender), sender.get("username") or "")
+        self.store.join(chat_id, opp_id, display_name(target), target.get("username") or "")
+        low = arg.lower()
+        habit = "pp" if low in ("pp", "пп") else ("mat" if low in ("mat", "мат", "маты") else "both")
+        try:
+            self.create_duel_challenge(chat_id, sender["id"], opp_id, habit=habit)
+        except ValueError as err:
+            self.bot.send_message(chat_id, f"⚔️ {esc(str(err).capitalize())}.")
+
+    def send_weekly_recap(self, chat_id, day=None):
+        ce = self.custom_emojis()
+        recap = self.service.weekly_recap(chat_id, day)
+        self.bot.send_message(chat_id, render.weekly_recap_text(recap, custom=ce))
+        return recap
+
+    def cmd_recap(self, chat, sender, arg, is_private):
+        if is_private:
+            if not self.is_admin(sender):
+                self.bot.send_message(chat["chat_id"], "Итоги недели приходят в групповой чат по воскресеньям.")
+                return
+            groups = [c for c in self.store.chats() if c["is_group"]]
+            for g in groups:
+                try:
+                    self.send_weekly_recap(g["chat_id"])
+                except ApiError as error:
+                    print(f"итоги {g['chat_id']}: {error.description}")
+            self.bot.send_message(
+                chat["chat_id"],
+                f"{render.em('check', self.custom_emojis())} Итоги недели отправлены в <b>{len(groups)}</b> чатов.",
+                effect_id=EFFECT_LIKE,
+            )
+            return
+        self.send_weekly_recap(chat["chat_id"])
 
     def send_motivation_to_all(self, chat_id=None, legendary=None):
         if chat_id is not None:
@@ -791,6 +976,7 @@ class BotApp:
         profiles, day = self.service.chat_profiles(chat_id)
         updated = self.clock(chat["timezone"]).strftime("%H:%M")
         ce = self.custom_emojis()
+        team = self.service.chat_team_streak(chat_id, day)
         text = render.leaderboard_text(
             profiles,
             day,
@@ -798,6 +984,7 @@ class BotApp:
             updated_at=updated,
             ask_hour=chat["ask_hour"],
             custom=ce,
+            team_streak=team,
         )
         btn = self.app_button(chat_id, is_private=False, text="Открыть бота и приложение", custom=ce)
         keyboard = {"inline_keyboard": [[btn]]} if btn else None
@@ -855,6 +1042,12 @@ class BotApp:
             self.on_me_callback(query, data, message, chat_id, sender)
         elif data.startswith("reset:"):
             self.on_reset_callback(query, data, message, chat_id, sender)
+        elif data.startswith("title:"):
+            self.on_title_callback(query, data, message, chat_id, sender)
+        elif data.startswith("nudge:"):
+            self.on_nudge_callback(query, data, message, chat_id, sender)
+        elif data.startswith("duel:"):
+            self.on_duel_callback(query, data, message, chat_id, sender)
         elif data.startswith("adm:"):
             self.on_admin_callback(query, data, message, chat_id, sender)
         else:
@@ -1056,6 +1249,8 @@ class BotApp:
             return
         self.store.mark_asked(user_id, day)
         self.store.mark_dm_answered(user_id, day)
+        # Мгновенно отвечаем на нажатие (без лага на стороне Telegram!)
+        self.bot.answer_callback_query(callback_id, "Записал ✅")
         ce = self.custom_emojis()
         profile = self.service.profile(user_id, day)
         text = render.dm_answer_text(profile, day, custom=ce)
@@ -1068,16 +1263,123 @@ class BotApp:
             except ApiError as error:
                 if "message is not modified" not in (error.description or ""):
                     print(f"ответ в личке: {error.description}")
-        self.bot.answer_callback_query(callback_id, "Записал ✅")
+
+        chat_ids = [chat["chat_id"] for chat in self.store.chats_of(user_id)]
+
+        def _after_checkin():
+            if message_id:
+                if action == "none":
+                    self.try_react(chat_id, message_id, "😢")
+                else:
+                    best = max((profile["habits"][habit]["streak"] for habit in active), default=0)
+                    self.try_react(chat_id, message_id, render.reaction(best))
+            self.refresh_pins(chat_ids)
+            if changed:
+                self.announce(user_id, changed, day)
+
+        self._spawn(_after_checkin)
+
+    def on_title_callback(self, query, data, message, chat_id, sender):
+        callback_id = query["id"]
+        user_id = sender.get("id")
+        if not user_id or chat_id != user_id:
+            self.bot.answer_callback_query(callback_id)
+            return
+        parts = data.split(":")
+        action = parts[1] if len(parts) > 1 else ""
+        key = parts[2] if len(parts) > 2 else ""
+        day = self.service.day_for()
+        profile = self.service.profile(user_id, day, display_name(sender))
+        if action == "clear":
+            self.store.set_user_title(user_id, "")
+            self.bot.answer_callback_query(callback_id, "Титул снят")
+        elif action == "set":
+            unlocked = {t["key"] for t in profile["titles"] if t["unlocked"]}
+            if key not in unlocked:
+                self.bot.answer_callback_query(callback_id, "Этот титул ещё закрыт 🔒", show_alert=True)
+                return
+            self.store.set_user_title(user_id, key)
+            self.bot.answer_callback_query(callback_id, f"Надет титул {logic.title_badge(key)} ✨")
+        else:
+            self.bot.answer_callback_query(callback_id)
+            return
+        updated = self.service.profile(user_id, day, display_name(sender))
+        ce = self.custom_emojis()
+        message_id = message.get("message_id")
         if message_id:
-            if action == "none":
-                self.try_react(chat_id, message_id, "😢")
-            else:
-                best = max((profile["habits"][habit]["streak"] for habit in active), default=0)
-                self.try_react(chat_id, message_id, render.reaction(best))
-        self.refresh_pins([chat["chat_id"] for chat in self.store.chats_of(user_id)])
-        if changed:
-            self.announce(user_id, changed, day)
+            try:
+                self.bot.edit_message(
+                    chat_id,
+                    message_id,
+                    render.title_choose_text(updated, custom=ce),
+                    keyboard=render.title_choose_keyboard(updated, custom=ce),
+                )
+            except ApiError:
+                pass
+        self._spawn(self.refresh_pins, [c["chat_id"] for c in self.store.chats_of(user_id)])
+
+    def on_nudge_callback(self, query, data, message, chat_id, sender):
+        callback_id = query["id"]
+        from_id = sender.get("id")
+        try:
+            target_id = int(data.split(":", 1)[1])
+        except (ValueError, IndexError):
+            self.bot.answer_callback_query(callback_id)
+            return
+        try:
+            name = self.nudge_user(from_id, display_name(sender), target_id, chat_id=chat_id)
+            self.bot.answer_callback_query(callback_id, f"Пинг отправлен {name} в личку 👋", show_alert=True)
+        except ValueError as err:
+            self.bot.answer_callback_query(callback_id, str(err).capitalize(), show_alert=True)
+        except ApiError:
+            self.bot.answer_callback_query(callback_id, "Не удалось написать игроку в личку.", show_alert=True)
+
+    def on_duel_callback(self, query, data, message, chat_id, sender):
+        callback_id = query["id"]
+        user_id = sender.get("id")
+        parts = data.split(":")
+        action = parts[1] if len(parts) > 1 else ""
+        try:
+            duel_id = int(parts[2])
+        except (ValueError, IndexError):
+            self.bot.answer_callback_query(callback_id)
+            return
+        row = self.store.duel(duel_id)
+        if not row or row["status"] != "pending":
+            self.bot.answer_callback_query(callback_id, "Этот вызов уже неактуален.", show_alert=True)
+            return
+        if user_id != row["opponent_id"]:
+            self.bot.answer_callback_query(callback_id, "Ответить на вызов может только тот, кого вызвали!", show_alert=True)
+            return
+        ce = self.custom_emojis()
+        chat = self.store.chat(row["chat_id"])
+        day = self.service.day_for(chat)
+        message_id = message.get("message_id")
+        if action == "accept":
+            end_day = logic.day_str(logic.to_date(day) + timedelta(days=6))
+            self.store.update_duel(duel_id, status="active", start_day=day, end_day=end_day)
+            summary = self.service.duel_summary(self.store.duel(duel_id), day)
+            self.bot.answer_callback_query(callback_id, "Дуэль началась! ⚔️")
+            if message_id:
+                try:
+                    self.bot.edit_message(chat_id, message_id, render.duel_active_text(summary, custom=ce))
+                except ApiError:
+                    pass
+                self.try_react(chat_id, message_id, "🔥")
+        elif action == "decline":
+            self.store.update_duel(duel_id, status="declined")
+            self.bot.answer_callback_query(callback_id, "Вызов отклонён")
+            if message_id:
+                try:
+                    self.bot.edit_message(
+                        chat_id,
+                        message_id,
+                        f"⚔️ <b>{esc(display_name(sender))}</b> <i>отклонила вызов на дуэль.</i>",
+                    )
+                except ApiError:
+                    pass
+        else:
+            self.bot.answer_callback_query(callback_id)
 
     def announce(self, user_id, habits, day):
         """Сообщение в чаты: кто продлил огонёк, плюс эффект и кубик на вехе."""
@@ -1374,6 +1676,23 @@ class BotApp:
             )
             return
 
+        if action == "motivlist":
+            self.bot.answer_callback_query(callback_id, "Отправляю все 40 карточек 📋")
+            self.send_motivation_catalog(admin_id)
+            return
+
+        if action == "recap":
+            groups = [c for c in self.store.chats() if c["is_group"]]
+            sent = 0
+            for g in groups:
+                try:
+                    self.send_weekly_recap(g["chat_id"])
+                    sent += 1
+                except ApiError:
+                    pass
+            self.bot.answer_callback_query(callback_id, f"Итоги недели отправлены: {sent} чатов 📊", show_alert=True)
+            return
+
         if action == "motchat" and len(parts) > 2:
             if parts[2] == "leg" and len(parts) > 3:
                 target = parts[3]
@@ -1590,19 +1909,21 @@ class BotApp:
         username = sender.get("username") or ""
         strikes = self.store.add_mat_warning(user_id, day)
         if strikes == 1:
+            self.store.log_mat_event(chat_id, user_id, day, "warn")
             self.try_react(chat_id, message_id, "🤯")
             self.bot.send_message(
                 chat_id,
                 render.mat_warning_text(user_id, name, username, custom=ce),
             )
             return
+        self.store.log_mat_event(chat_id, user_id, day, "burn")
         self.store.block(user_id, "mat", day, chat_id)
         self.try_react(chat_id, message_id, MAT_REACTIONS[user_id % len(MAT_REACTIONS)])
         self.bot.send_message(
             chat_id,
             render.mat_burned_text(user_id, name, username, custom=ce),
         )
-        self.refresh_pins([c["chat_id"] for c in self.store.chats_of(user_id)])
+        self._spawn(self.refresh_pins, [c["chat_id"] for c in self.store.chats_of(user_id)])
 
     # ---------- ежедневные рассылки ----------
     def tick(self):
@@ -1614,6 +1935,35 @@ class BotApp:
             self.tick_ask(chat)
             self.tick_reminders(chat)
             self.tick_losses(chat)
+            self.tick_duels(chat)
+            self.tick_recap(chat)
+
+    def tick_duels(self, chat):
+        day = self.service.day_for(chat)
+        finished = self.service.settle_duels(chat["chat_id"], day)
+        ce = self.custom_emojis()
+        for duel in finished:
+            try:
+                self.bot.send_message(chat["chat_id"], render.duel_finished_text(duel, custom=ce))
+            except ApiError as error:
+                print(f"дуэль итог {chat['chat_id']}: {error.description}")
+
+    def tick_recap(self, chat):
+        """Воскресные итоги недели в 20:30–20:59 локального времени чата."""
+        if not self.store.members(chat["chat_id"]):
+            return
+        local = self.clock(chat["timezone"])
+        if local.weekday() != 6 or local.hour != 20 or local.minute < 30:
+            return
+        iso_year, iso_week, _ = local.date().isocalendar()
+        week_key = f"{iso_year}-W{iso_week:02d}"
+        if self.store.was_recapped(chat["chat_id"], week_key):
+            return
+        try:
+            self.send_weekly_recap(chat["chat_id"], day=logic.day_str(local.date()))
+            self.store.mark_recapped(chat["chat_id"], week_key)
+        except ApiError as error:
+            print(f"итоги недели {chat['chat_id']}: {error.description}")
 
     def tick_motivation(self, chat):
         if not motivation.AUTO_MOTIVATION_ENABLED:

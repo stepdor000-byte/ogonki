@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#050507">
 <title>ЖирмаксDiscipline</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <div class="glow" aria-hidden="true"></div>
@@ -47,6 +47,15 @@
       <p class="sub" id="board-date">общий лидерборд</p>
     </header>
     <div class="tabs" id="tabs"></div>
+    <div class="team-banner card" id="team-banner" hidden>
+      <div class="row between">
+        <div>
+          <div class="team-title" id="team-title">🔥 Огонёк чата: 0 дн.</div>
+          <div class="setting-desc" id="team-sub">нужно 2+ участника за день</div>
+        </div>
+        <span class="chip chip-fire" id="team-chip">0 / 2</span>
+      </div>
+    </div>
     <div id="boards">
       <div class="card">
         <div class="row between card-head">
@@ -77,6 +86,31 @@
         <h2><span class="h2-ico">👥</span>Кто в игре</h2>
       </div>
       <div class="people" id="people"></div>
+    </div>
+
+    <div class="card" id="duels-card">
+      <div class="row between card-head">
+        <h2><span class="h2-ico">⚔️</span>Дуэли 1 на 1</h2>
+        <span class="chip">7 дней</span>
+      </div>
+      <div class="duel-form" id="duel-form">
+        <div class="setting-grid">
+          <label class="field">
+            <span>Соперник</span>
+            <select id="duel-opponent"></select>
+          </label>
+          <label class="field">
+            <span>Дисциплина</span>
+            <select id="duel-habit">
+              <option value="both">✦ Оба (ПП + Маты)</option>
+              <option value="pp">🥑 Только ПП</option>
+              <option value="mat">🫧 Только без мата</option>
+            </select>
+          </label>
+        </div>
+        <button type="button" class="btn-primary full" id="duel-send">⚔️ Бросить вызов в чат</button>
+      </div>
+      <div class="duel-list" id="duel-list"></div>
     </div>
   </section>
 
@@ -114,6 +148,29 @@
       <div class="stat"><b id="stat-best">0</b><span>лучший стрик</span></div>
       <div class="stat"><b id="stat-days">0</b><span>дней всего</span></div>
       <div class="stat"><b id="stat-place">—</b><span>место в чате</span></div>
+    </div>
+
+    <div class="card">
+      <div class="row between card-head">
+        <h2><span class="h2-ico">📅</span><span id="heatmap-title">Месяц</span></h2>
+        <span class="chip" id="heatmap-pct">0%</span>
+      </div>
+      <div class="hm-weekdays"><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span></div>
+      <div class="hm-grid" id="month-heatmap"></div>
+      <div class="hm-legend">
+        <span><i class="hm-dot is-all"></i>закрыто</span>
+        <span><i class="hm-dot is-part"></i>частично</span>
+        <span><i class="hm-dot is-mat"></i>мат</span>
+        <span><i class="hm-dot is-miss"></i>пропуск</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row between card-head">
+        <h2><span class="h2-ico">👑</span>Мой титул</h2>
+        <span class="chip" id="profile-title-chip">не выбран</span>
+      </div>
+      <div class="title-grid" id="titles-grid"></div>
     </div>
 
     <div class="card">
@@ -228,6 +285,8 @@
         <div class="adm-btn-grid">
           <button type="button" class="btn-primary" id="adm-refresh-pins">Обновить лидерборды</button>
           <button type="button" class="btn-secondary" id="adm-ask-all">Разослать опрос</button>
+          <button type="button" class="btn-secondary" id="adm-send-recap">📊 Итоги недели</button>
+          <button type="button" class="btn-secondary" id="adm-motiv-catalog">📋 Вся база (40)</button>
         </div>
       </div>
 
@@ -385,6 +444,6 @@
 </nav>
 
 <div class="toast" id="toast" role="status"></div>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

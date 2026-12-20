@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS members (
     username   TEXT    NOT NULL DEFAULT '',
     dm         INTEGER NOT NULL DEFAULT 0,
     habits     TEXT    NOT NULL DEFAULT 'mat,pp',
-    habits_set INTEGER NOT NULL DEFAULT 0
+    habits_set INTEGER NOT NULL DEFAULT 0,
+    title      TEXT    NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS chat_members (
     chat_id INTEGER NOT NULL,
@@ -85,6 +86,36 @@ CREATE TABLE IF NOT EXISTS motivations (
     day     TEXT    NOT NULL,
     PRIMARY KEY (chat_id, day)
 );
+CREATE TABLE IF NOT EXISTS nudges (
+    from_user_id INTEGER NOT NULL,
+    to_user_id   INTEGER NOT NULL,
+    day          TEXT    NOT NULL,
+    PRIMARY KEY (from_user_id, to_user_id, day)
+);
+CREATE TABLE IF NOT EXISTS mat_events (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    day     TEXT    NOT NULL,
+    kind    TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS recaps (
+    chat_id  INTEGER NOT NULL,
+    week_key TEXT    NOT NULL,
+    PRIMARY KEY (chat_id, week_key)
+);
+CREATE TABLE IF NOT EXISTS duels (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id       INTEGER NOT NULL,
+    challenger_id INTEGER NOT NULL,
+    opponent_id   INTEGER NOT NULL,
+    habit         TEXT    NOT NULL DEFAULT 'both',
+    start_day     TEXT    NOT NULL,
+    end_day       TEXT    NOT NULL,
+    status        TEXT    NOT NULL DEFAULT 'pending',
+    winner_id     INTEGER,
+    message_id    INTEGER
+);
 """
 
 # колонки, которых не было в первой версии базы
@@ -102,6 +133,7 @@ LEGACY_COLUMNS = {
         "dm": "INTEGER NOT NULL DEFAULT 0",
         "habits": "TEXT NOT NULL DEFAULT 'mat,pp'",
         "habits_set": "INTEGER NOT NULL DEFAULT 0",
+        "title": "TEXT NOT NULL DEFAULT ''",
     },
 }
 
@@ -114,6 +146,13 @@ class Storage:
     def __init__(self, path="streaks.db"):
         self.conn = sqlite3.connect(path, timeout=15, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA busy_timeout=10000")
+        if path != ":memory:":
+            try:
+                self.conn.execute("PRAGMA journal_mode=WAL")
+                self.conn.execute("PRAGMA synchronous=NORMAL")
+            except sqlite3.DatabaseError:
+                pass
         self._mat_cache = None
         self.conn.executescript(SCHEMA)
         self._migrate()
@@ -612,3 +651,166 @@ class Storage:
             "INSERT OR IGNORE INTO motivations(chat_id, day) VALUES(?,?)", (chat_id, key)
         )
         self.conn.commit()
+
+    # ---------- титулы ----------
+    def user_title(self, user_id):
+        row = self.user(user_id)
+        if not row or "title" not in row.keys():
+            return ""
+        return row["title"] or ""
+
+    def set_user_title(self, user_id, title_key):
+        self.upsert_user(user_id)
+        self.conn.execute(
+            "UPDATE members SET title=? WHERE user_id=?", ((title_key or "").strip(), user_id)
+        )
+        self.conn.commit()
+
+    # ---------- пинки друзей (Nudge) ----------
+    def was_nudged(self, from_user_id, to_user_id, day):
+        return (
+            self.conn.execute(
+                "SELECT 1 FROM nudges WHERE from_user_id=? AND to_user_id=? AND day=?",
+                (from_user_id, to_user_id, day),
+            ).fetchone()
+            is not None
+        )
+
+    def mark_nudged(self, from_user_id, to_user_id, day):
+        self.conn.execute(
+            "INSERT OR IGNORE INTO nudges(from_user_id, to_user_id, day) VALUES(?,?,?)",
+            (from_user_id, to_user_id, day),
+        )
+        self.conn.commit()
+
+    def nudged_targets(self, from_user_id, day):
+        rows = self.conn.execute(
+            "SELECT to_user_id FROM nudges WHERE from_user_id=? AND day=?", (from_user_id, day)
+        ).fetchall()
+        return {row["to_user_id"] for row in rows}
+
+    # ---------- счётчик матов ----------
+    def log_mat_event(self, chat_id, user_id, day, kind):
+        self.conn.execute(
+            "INSERT INTO mat_events(chat_id, user_id, day, kind) VALUES(?,?,?,?)",
+            (chat_id, user_id, day, kind),
+        )
+        self.conn.commit()
+
+    def mat_stats_for_user(self, user_id, since_day=None):
+        if since_day:
+            rows = self.conn.execute(
+                "SELECT kind, COUNT(*) AS cnt FROM mat_events WHERE user_id=? AND day>=? GROUP BY kind",
+                (user_id, since_day),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT kind, COUNT(*) AS cnt FROM mat_events WHERE user_id=? GROUP BY kind",
+                (user_id,),
+            ).fetchall()
+        counts = {row["kind"]: row["cnt"] for row in rows}
+        warns = counts.get("warn", 0)
+        burns = counts.get("burn", 0)
+        return {"warns": warns, "burns": burns, "total": warns + burns}
+
+    def mat_stats_for_chat(self, chat_id, since_day=None):
+        if since_day:
+            rows = self.conn.execute(
+                "SELECT user_id, kind, COUNT(*) AS cnt FROM mat_events "
+                "WHERE chat_id=? AND day>=? GROUP BY user_id, kind",
+                (chat_id, since_day),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT user_id, kind, COUNT(*) AS cnt FROM mat_events "
+                "WHERE chat_id=? GROUP BY user_id, kind",
+                (chat_id,),
+            ).fetchall()
+        out = {}
+        for row in rows:
+            uid = row["user_id"]
+            bucket = out.setdefault(uid, {"warns": 0, "burns": 0, "total": 0})
+            if row["kind"] == "warn":
+                bucket["warns"] += row["cnt"]
+            elif row["kind"] == "burn":
+                bucket["burns"] += row["cnt"]
+            bucket["total"] = bucket["warns"] + bucket["burns"]
+        return out
+
+    # ---------- воскресные итоги ----------
+    def was_recapped(self, chat_id, week_key):
+        return (
+            self.conn.execute(
+                "SELECT 1 FROM recaps WHERE chat_id=? AND week_key=?", (chat_id, week_key)
+            ).fetchone()
+            is not None
+        )
+
+    def mark_recapped(self, chat_id, week_key):
+        self.conn.execute(
+            "INSERT OR IGNORE INTO recaps(chat_id, week_key) VALUES(?,?)", (chat_id, week_key)
+        )
+        self.conn.commit()
+
+    # ---------- дуэли 1 на 1 ----------
+    def create_duel(self, chat_id, challenger_id, opponent_id, habit, start_day, end_day, message_id=None):
+        cursor = self.conn.execute(
+            "INSERT INTO duels(chat_id, challenger_id, opponent_id, habit, start_day, end_day, status, message_id) "
+            "VALUES(?,?,?,?,?,?, 'pending', ?)",
+            (chat_id, challenger_id, opponent_id, habit, start_day, end_day, message_id),
+        )
+        self.conn.commit()
+        return self.duel(cursor.lastrowid)
+
+    def duel(self, duel_id):
+        return self.conn.execute("SELECT * FROM duels WHERE id=?", (duel_id,)).fetchone()
+
+    def update_duel(self, duel_id, **fields):
+        allowed = {"status", "winner_id", "start_day", "end_day", "message_id"}
+        pairs = {key: value for key, value in fields.items() if key in allowed}
+        if not pairs:
+            return
+        assignments = ", ".join(f"{key}=?" for key in pairs)
+        self.conn.execute(f"UPDATE duels SET {assignments} WHERE id=?", (*pairs.values(), duel_id))
+        self.conn.commit()
+
+    def duels_for_chat(self, chat_id, statuses=("pending", "active")):
+        marks = ",".join("?" for _ in statuses)
+        return self.conn.execute(
+            f"SELECT * FROM duels WHERE chat_id=? AND status IN ({marks}) ORDER BY id DESC",
+            (chat_id, *statuses),
+        ).fetchall()
+
+    def duels_for_user(self, user_id, statuses=("pending", "active", "finished")):
+        marks = ",".join("?" for _ in statuses)
+        return self.conn.execute(
+            f"SELECT * FROM duels WHERE (challenger_id=? OR opponent_id=?) AND status IN ({marks}) ORDER BY id DESC",
+            (user_id, user_id, *statuses),
+        ).fetchall()
+
+    def duel_wins(self, user_id):
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS cnt FROM duels WHERE status='finished' AND winner_id=?", (user_id,)
+        ).fetchone()
+        return row["cnt"] if row else 0
+
+    # ---------- агрегаты для командного стрика и календаря ----------
+    def chat_daily_completers(self, chat_id):
+        rows = self.conn.execute(
+            "SELECT e.day, COUNT(DISTINCT e.user_id) AS cnt "
+            "FROM entries e JOIN chat_members cm ON cm.user_id = e.user_id "
+            "WHERE cm.chat_id=? AND e.status=1 GROUP BY e.day",
+            (chat_id,),
+        ).fetchall()
+        return {row["day"]: row["cnt"] for row in rows}
+
+    def user_entries_range(self, user_id, start_day, end_day):
+        rows = self.conn.execute(
+            "SELECT day, habit, status, source FROM entries "
+            "WHERE user_id=? AND day>=? AND day<=?",
+            (user_id, start_day, end_day),
+        ).fetchall()
+        return {
+            (row["day"], row["habit"]): {"status": row["status"], "source": row["source"]}
+            for row in rows
+        }

@@ -51,6 +51,7 @@ class MiniApp:
         bot_app=None,
         admin_ids=None,
         admin_usernames=None,
+        async_refresh=False,
     ):
         self.store = storage
         self.service = service
@@ -59,6 +60,7 @@ class MiniApp:
         self.pinner = pinner
         self.bot = bot
         self.bot_app = bot_app
+        self.async_refresh = bool(async_refresh)
         self.admin_ids = (
             set(admin_ids)
             if admin_ids is not None
@@ -122,6 +124,19 @@ class MiniApp:
             return len(ids)
         return 0
 
+    def _refresh_chats_async(self, chat_ids=None):
+        if not self.async_refresh:
+            return self._refresh_chats(chat_ids)
+
+        def _bg():
+            try:
+                self._refresh_chats(chat_ids)
+            except Exception as error:
+                print(f"фоновый рефреш закрепов: {error!r}")
+
+        threading.Thread(target=_bg, daemon=True).start()
+        return 0
+
     # ---------- данные ----------
     def week_payload(self, user_id, today_str):
         """Последние 7 дней активности для мини-календаря огоньков в профиле."""
@@ -152,6 +167,7 @@ class MiniApp:
         admin = self.is_admin(user_id, tg_user)
         if not chats:
             today_str = self.service.day_for()
+            empty_prof = self.service.profile(user_id, today_str, tg_user.get("first_name") or "")
             return {
                 "user": {
                     "id": user_id,
@@ -159,6 +175,10 @@ class MiniApp:
                     "username": tg_user.get("username") or (user["username"] if user else ""),
                     "photo": bool(self.bot),
                     "dm": bool(user["dm"]) if user else True,
+                    "title": empty_prof["title"],
+                    "title_key": empty_prof["title_key"],
+                    "titles": empty_prof["titles"],
+                    "duel_wins": empty_prof["duel_wins"],
                 },
                 "is_admin": admin,
                 "profile": self.profile_payload(None, 0, 0, 0),
@@ -167,6 +187,7 @@ class MiniApp:
                 "active_habits": list(self.store.user_habits(user_id)),
                 "habits": {},
                 "week": self.week_payload(user_id, today_str),
+                "month": self.service.month_heatmap(user_id, today_str),
                 "chats": [],
                 "active": None,
                 "in_game": False,
@@ -186,6 +207,7 @@ class MiniApp:
         for h in active_h:
             unique_days.update(self.store.streak_days(user_id, h))
         days = len(unique_days)
+        nudged = self.store.nudged_targets(user_id, day)
         return {
             "user": {
                 "id": user_id,
@@ -193,6 +215,10 @@ class MiniApp:
                 "username": tg_user.get("username") or profile["username"],
                 "photo": bool(self.bot),
                 "dm": profile["dm"],
+                "title": profile["title"],
+                "title_key": profile["title_key"],
+                "titles": profile["titles"],
+                "duel_wins": profile["duel_wins"],
             },
             "is_admin": admin,
             "profile": self.profile_payload(profile, best, days, place, len(ordered)),
@@ -201,6 +227,7 @@ class MiniApp:
             "active_habits": list(active_h),
             "habits": self.habit_payload(profile),
             "week": self.week_payload(user_id, day),
+            "month": self.service.month_heatmap(user_id, day),
             "chats": [
                 {
                     "chat_id": chat["chat_id"],
@@ -210,14 +237,23 @@ class MiniApp:
                     "mat_watch": bool(chat["mat_watch"]),
                     "timezone": chat["timezone"],
                     "has_pin": bool(chat["pin_message_id"]),
+                    "team_streak": self.service.chat_team_streak(chat["chat_id"], day),
+                    "duels": [
+                        self.service.duel_summary(d, day)
+                        for d in self.store.duels_for_chat(chat["chat_id"], statuses=("pending", "active", "finished"))[:8]
+                    ],
                     "members": [
                         {
                             "user_id": item["user_id"],
                             "name": item["name"],
+                            "title": item["title"],
                             "total": item["total"],
                             "active_habits": list(item["active_habits"]),
                             "habits": self.habit_payload(item),
                             "me": item["user_id"] == user_id,
+                            "answered_today": self.store.last_answer(item["user_id"]) == day
+                            or any(item["habits"][h]["status"] for h in item["active_habits"]),
+                            "nudged_today": item["user_id"] in nudged,
                         }
                         for item in self.service.chat_profiles(chat["chat_id"], day)[0]
                     ],
@@ -291,15 +327,86 @@ class MiniApp:
         if day and day != today:
             raise ValueError("only today can be marked")
         self.store.set_status(user_id, habit, today, 1 if status else 0, "web", active["chat_id"])
-        self._refresh_chats([chat["chat_id"] for chat in chats])
+        self.store.mark_dm_answered(user_id, today)
+        self._refresh_chats_async([chat["chat_id"] for chat in chats])
         return self.state(user_id, active["chat_id"])
 
     def set_mode(self, user_id, habits, chat_id=None):
         self.store.set_user_habits(user_id, habits or [])
         chats = self.store.chats_of(user_id)
         if chats:
-            self._refresh_chats([chat["chat_id"] for chat in chats])
+            self._refresh_chats_async([chat["chat_id"] for chat in chats])
         return self.state(user_id, chat_id)
+
+    def set_title(self, user_id, title_key, chat_id=None, tg_user=None):
+        day = self.service.day_for()
+        prof = self.service.profile(user_id, day)
+        key = (title_key or "").strip()
+        if key:
+            unlocked = {t["key"] for t in prof["titles"] if t["unlocked"]}
+            if key not in unlocked:
+                raise ValueError("Этот титул ещё закрыт 🔒")
+        self.store.set_user_title(user_id, key)
+        chats = self.store.chats_of(user_id)
+        if chats:
+            self._refresh_chats_async([c["chat_id"] for c in chats])
+        return self.state(user_id, chat_id, tg_user)
+
+    def nudge_friend(self, user_id, target_user_id, chat_id=None, tg_user=None):
+        if not self.bot_app:
+            raise ValueError("bot is not connected")
+        user = self.store.user(user_id)
+        from_name = (user["name"] if user else "") or (tg_user or {}).get("first_name") or "Подруга"
+        name = self.bot_app.nudge_user(user_id, from_name, int(target_user_id), chat_id=chat_id)
+        st = self.state(user_id, chat_id, tg_user)
+        st["toast"] = f"Пинг отправлен {name} 👋"
+        return st
+
+    def duel_action(self, user_id, payload, tg_user=None):
+        action = payload.get("action") or "create"
+        chat_id = payload.get("chat_id")
+        if action == "create":
+            if not self.bot_app:
+                raise ValueError("bot is not connected")
+            cid = int(chat_id)
+            opp_id = int(payload["opponent_id"])
+            habit = payload.get("habit") or "both"
+            if not self.store.is_member(cid, user_id):
+                raise PermissionError("not in chat")
+            self.bot_app.create_duel_challenge(cid, user_id, opp_id, habit=habit)
+            st = self.state(user_id, cid, tg_user)
+            st["toast"] = "Вызов на дуэль отправлен в чат ⚔️"
+            return st
+        duel_id = int(payload["duel_id"])
+        row = self.store.duel(duel_id)
+        if not row or row["status"] != "pending":
+            raise ValueError("вызов уже неактуален")
+        if row["opponent_id"] != user_id:
+            raise PermissionError("ответить может только вызванный игрок")
+        chat = self.store.chat(row["chat_id"])
+        day = self.service.day_for(chat)
+        if action == "accept":
+            end_day = logic.day_str(logic.to_date(day) + timedelta(days=6))
+            self.store.update_duel(duel_id, status="active", start_day=day, end_day=end_day)
+            if self.bot and row["message_id"]:
+                summary = self.service.duel_summary(self.store.duel(duel_id), day)
+                try:
+                    self.bot.edit_message(
+                        row["chat_id"],
+                        row["message_id"],
+                        render.duel_active_text(summary, custom=self.store.custom_emojis()),
+                    )
+                except ApiError:
+                    pass
+            st = self.state(user_id, row["chat_id"], tg_user)
+            st["toast"] = "Дуэль принята! ⚔️"
+            return st
+        if action == "decline":
+            self.store.update_duel(duel_id, status="declined")
+            st = self.state(user_id, row["chat_id"], tg_user)
+            st["toast"] = "Вызов отклонён"
+            return st
+        raise ValueError("unknown duel action")
 
     def update_settings(self, user_id, payload, tg_user=None):
         chat_id = payload.get("chat_id")
@@ -362,9 +469,13 @@ class MiniApp:
                     "user_id": uid,
                     "name": prof["name"],
                     "username": prof["username"],
+                    "title": prof["title"],
                     "dm": prof["dm"],
                     "active_habits": list(prof["active_habits"]),
                     "habits": self.habit_payload(prof),
+                    "mat_stats": prof["mat_stats"],
+                    "mat_week": prof["mat_week"],
+                    "duel_wins": prof["duel_wins"],
                     "chats": [
                         {"chat_id": c["chat_id"], "title": c["title"] or f"Чат {c['chat_id']}"}
                         for c in uchats
@@ -544,6 +655,28 @@ class MiniApp:
                 sent = self.bot_app.send_motivation_to_all(legendary=legendary)
                 msg = f"{prefix} отправлена во все чаты ({sent}) 🔥"
 
+        elif action == "send_motiv_catalog":
+            if not self.bot_app or not admin_user_id:
+                raise ValueError("bot is not connected")
+            count = self.bot_app.send_motivation_catalog(int(admin_user_id))
+            msg = f"Отправил всю базу мотиваций ({count} шт.) тебе в личку 📩"
+
+        elif action == "send_recap":
+            if not self.bot_app:
+                raise ValueError("bot is not connected")
+            cid = payload.get("chat_id")
+            if cid is not None and str(cid) != "":
+                self.bot_app.send_weekly_recap(int(cid))
+                msg = "Итоги недели отправлены в чат 📊"
+            else:
+                groups = [c for c in self.store.chats() if c["is_group"]]
+                for g in groups:
+                    try:
+                        self.bot_app.send_weekly_recap(g["chat_id"])
+                    except ApiError:
+                        pass
+                msg = f"Итоги недели отправлены во все чаты ({len(groups)}) 📊"
+
         elif action == "broadcast":
             if not self.bot:
                 raise ValueError("bot is not connected")
@@ -716,7 +849,16 @@ def make_handler(miniapp):
 
         def do_POST(self):
             parsed = urllib.parse.urlparse(self.path)
-            allowed = ("/api/mark", "/api/mode", "/api/settings", "/api/leave", "/api/admin/action")
+            allowed = (
+                "/api/mark",
+                "/api/mode",
+                "/api/title",
+                "/api/nudge",
+                "/api/duel",
+                "/api/settings",
+                "/api/leave",
+                "/api/admin/action",
+            )
             if parsed.path not in allowed:
                 self.send_json({"error": "not found"}, 404)
                 return
@@ -744,6 +886,16 @@ def make_handler(miniapp):
                         return
                     if parsed.path == "/api/mode":
                         state = miniapp.set_mode(user_id, payload.get("habits"), payload.get("chat_id"))
+                    elif parsed.path == "/api/title":
+                        state = miniapp.set_title(
+                            user_id, payload.get("title_key"), payload.get("chat_id"), tg_user
+                        )
+                    elif parsed.path == "/api/nudge":
+                        state = miniapp.nudge_friend(
+                            user_id, payload.get("target_user_id"), payload.get("chat_id"), tg_user
+                        )
+                    elif parsed.path == "/api/duel":
+                        state = miniapp.duel_action(user_id, payload, tg_user)
                     elif parsed.path == "/api/settings":
                         state = miniapp.update_settings(user_id, payload, tg_user)
                     elif parsed.path == "/api/leave":

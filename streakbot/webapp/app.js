@@ -210,11 +210,16 @@ function habitBoardRow(member, habitKey, index, topStreak) {
   let right = `<span class="score-dash">—</span>`;
   if (habit.blocked) right = `<span class="score-blocked">🚫 мат</span>`;
   else if (streak > 0) right = `<span class="score-fire">🔥 <b>${streak}</b></span>`;
+  const titleHtml = member.title ? `<small class="who-title">${escapeHtml(member.title)}</small>` : "";
+  const canNudge = !member.me && !member.answered_today;
+  const nudgeHtml = canNudge
+    ? `<button type="button" class="nudge-btn" data-nudge-uid="${member.user_id}" ${member.nudged_today ? "disabled" : ""}>${member.nudged_today ? "✓ пинг" : "👋"}</button>`
+    : "";
   return `
     <li class="board-row ${member.me ? "is-me" : ""} ${isLeader ? "is-leader" : ""}" style="--i:${index}">
       <span class="medal">${badge}</span>
-      <span class="who">${escapeHtml(member.name)}${member.me ? " <em>ты</em>" : ""}</span>
-      <span class="score">${right}</span>
+      <span class="who">${escapeHtml(member.name)}${member.me ? " <em>ты</em>" : ""}${titleHtml}</span>
+      <span class="score">${right}${nudgeHtml}</span>
     </li>`;
 }
 
@@ -292,6 +297,8 @@ function renderProfile(data) {
       : "Отметь, что выполнено сегодня";
 
   renderWeek(data);
+  renderMonthHeatmap(data);
+  renderTitles(data);
 
   el("habits").innerHTML = activeHabits
     .map((key, index) =>
@@ -373,6 +380,100 @@ function renderHabitList(listId, chat, habitKey, inGame) {
   node.innerHTML = participants.map((m, i) => habitBoardRow(m, habitKey, i, topStreak)).join("");
 }
 
+function renderMonthHeatmap(data) {
+  const grid = el("month-heatmap");
+  if (!grid || !data || !data.month) return;
+  const m = data.month;
+  if (el("heatmap-title")) el("heatmap-title").textContent = m.label || "Месяц";
+  if (el("heatmap-pct")) el("heatmap-pct").textContent = `${m.pct || 0}% идеальных`;
+  const pads = Array.from({ length: m.first_weekday || 0 }, () => `<span class="hm-cell is-empty"></span>`);
+  const cells = (m.days || []).map((d) => {
+    const cls = [
+      "hm-cell",
+      d.state === "all" ? "is-all" : d.state === "part" ? "is-part" : d.state === "mat_fail" ? "is-mat" : d.state === "future" ? "is-future" : "is-miss",
+      d.is_today ? "is-today" : "",
+    ].join(" ");
+    return `<span class="${cls}" title="${d.date}">${d.num}</span>`;
+  });
+  grid.innerHTML = pads.concat(cells).join("");
+}
+
+function renderTitles(data) {
+  const grid = el("titles-grid");
+  if (!grid || !data || !data.user) return;
+  const user = data.user;
+  if (el("profile-title-chip")) el("profile-title-chip").textContent = user.title || "не выбран";
+  grid.innerHTML = (user.titles || [])
+    .map((t) => {
+      const cls = ["title-btn", t.selected ? "is-active" : "", t.unlocked ? "" : "is-locked"].join(" ");
+      return `
+        <button type="button" class="${cls}" data-title-key="${t.key}" ${t.unlocked ? "" : "disabled"}>
+          <b>${escapeHtml(t.badge)}${t.selected ? " ✓" : t.unlocked ? "" : " 🔒"}</b>
+          <small>${escapeHtml(t.desc)}</small>
+        </button>`;
+    })
+    .join("");
+}
+
+function renderDuels(data, chat) {
+  const card = el("duels-card");
+  if (!card) return;
+  if (!chat) {
+    card.hidden = true;
+    return;
+  }
+  card.hidden = false;
+  const oppSel = el("duel-opponent");
+  const others = (chat.members || []).filter((m) => !m.me);
+  if (oppSel) {
+    oppSel.innerHTML = others.length
+      ? others.map((m) => `<option value="${m.user_id}">${escapeHtml(m.name)}</option>`).join("")
+      : `<option value="">Нет соперников в чате</option>`;
+  }
+  if (el("duel-send")) el("duel-send").disabled = !others.length;
+
+  const list = el("duel-list");
+  if (!list) return;
+  const duels = chat.duels || [];
+  if (!duels.length) {
+    list.innerHTML = `<p class="setting-desc" style="margin:4px 0 0">Активных дуэлей пока нет — брось вызов выше!</p>`;
+    return;
+  }
+  const hMap = { both: "ПП + Маты", pp: "ПП", mat: "Без мата" };
+  const myId = data.user && data.user.id;
+  list.innerHTML = duels
+    .map((d) => {
+      const stLabel =
+        d.status === "pending"
+          ? "⏳ ждёт ответа"
+          : d.status === "active"
+            ? `🔥 осталось ${d.days_left} дн.`
+            : d.winner_id === d.challenger_id
+              ? `🏆 победила ${escapeHtml(d.challenger_name)}`
+              : d.winner_id === d.opponent_id
+                ? `🏆 победила ${escapeHtml(d.opponent_name)}`
+                : "🤝 ничья";
+      const canRespond = d.status === "pending" && d.opponent_id === myId;
+      return `
+        <div class="duel-item">
+          <div class="duel-head">
+            <span>${escapeHtml(d.challenger_name)} vs ${escapeHtml(d.opponent_name)}</span>
+            <span>${d.challenger_score} : ${d.opponent_score}</span>
+          </div>
+          <div class="duel-sub">${hMap[d.habit] || d.habit} · ${stLabel}</div>
+          ${
+            canRespond
+              ? `<div class="duel-actions">
+                   <button type="button" class="btn-primary sm" style="flex:1" data-duel-act="accept" data-duel-id="${d.id}">Принять</button>
+                   <button type="button" class="btn-danger-ghost sm" data-duel-act="decline" data-duel-id="${d.id}">Отказ</button>
+                 </div>`
+              : ""
+          }
+        </div>`;
+    })
+    .join("");
+}
+
 function renderBoard(data) {
   const chat = activeChat(data);
   el("board-date").textContent = chat ? `${chat.title} · общий лидерборд` : "общий лидерборд";
@@ -382,6 +483,21 @@ function renderBoard(data) {
         `<button class="tab ${chat && item.chat_id === chat.chat_id ? "is-active" : ""}" data-chat="${item.chat_id}">${escapeHtml(item.title)}</button>`
     )
     .join("");
+  const tb = el("team-banner");
+  if (tb) {
+    if (chat && chat.team_streak) {
+      const ts = chat.team_streak;
+      tb.hidden = false;
+      el("team-title").textContent =
+        ts.streak > 0 ? `🔥 Огонёк чата: ${ts.streak} ${plural(ts.streak, "день", "дня", "дней")}` : "🔥 Огонёк чата готов к старту";
+      el("team-sub").textContent = ts.lit_today
+        ? `Сегодня уже закрылись ${ts.today_done} чел. — командная серия продлена!`
+        : `Сегодня закрылись ${ts.today_done} из ${ts.needed} — нужно ${ts.needed}+ чел., чтобы огонёк рос`;
+      el("team-chip").textContent = `${ts.today_done} / ${ts.needed}+`;
+    } else {
+      tb.hidden = true;
+    }
+  }
   el("chat-name").textContent = chat ? chat.title : "—";
   if (el("chat-name-mat")) el("chat-name-mat").textContent = chat ? chat.title : "—";
   renderHabitList("board-pp", chat, "pp", data.in_game);
@@ -396,6 +512,7 @@ function renderChats(data) {
     ? data.chats.map((item) => chatItem(item, chat ? chat.chat_id : null)).join("")
     : '<div class="card"><p class="sub">Пока пусто — добавь бота в чат друзей и напиши /join.</p></div>';
   el("people").innerHTML = chat ? chat.members.map(personCard).join("") : "";
+  renderDuels(data, chat);
 }
 
 function render(data) {
@@ -547,7 +664,9 @@ function renderAdminUsers() {
     .map((u) => {
       const pp = (u.habits && u.habits.pp) || { streak: 0 };
       const mat = (u.habits && u.habits.mat) || { streak: 0, blocked: false };
-      const sub = `${u.username ? "@" + escapeHtml(u.username) : "без @"} · ID ${u.user_id} · ${u.chats.length} ${plural(u.chats.length, "группа", "группы", "групп")}`;
+      const matSt = u.mat_stats || { warns: 0, burns: 0, total: 0 };
+      const matNote = matSt.total > 0 ? ` · 🤬 ${matSt.warns}/${matSt.burns}` : "";
+      const sub = `${u.username ? "@" + escapeHtml(u.username) : "без @"} · ID ${u.user_id}${matNote}`;
       const pills = [];
       if (u.active_habits.includes("pp")) {
         pills.push(`<span class="pill ${pp.streak > 0 ? "is-lit" : ""}">🥑 ${pp.streak}</span>`);
@@ -810,26 +929,62 @@ async function load(chatId) {
   }
 }
 
-async function toggleHabit(habitKey) {
-  if (!state || !state.habits || !state.habits[habitKey]) return;
+function burstSparks(originBtn) {
+  if (!originBtn) return;
+  const rect = originBtn.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const icons = ["🔥", "✨", "⚡", "👑", "🔥"];
+  icons.forEach((ico, idx) => {
+    const node = document.createElement("span");
+    node.className = "spark-burst";
+    node.textContent = ico;
+    const angle = (Math.PI * 2 * idx) / icons.length - Math.PI / 2;
+    const dist = 42 + Math.random() * 28;
+    node.style.left = `${cx}px`;
+    node.style.top = `${cy}px`;
+    node.style.setProperty("--dx", `${Math.cos(angle) * dist}px`);
+    node.style.setProperty("--dy", `${Math.sin(angle) * dist - 18}px`);
+    document.body.appendChild(node);
+    setTimeout(() => node.remove(), 700);
+  });
+}
+
+let markingLock = false;
+async function toggleHabit(habitKey, originBtn) {
+  if (markingLock || !state || !state.habits || !state.habits[habitKey]) return;
   const habit = state.habits[habitKey];
+  const nextStatus = habit.status ? 0 : 1;
   const chat = activeChat(state);
-  buzz("light");
+  markingLock = true;
+  // Мгновенный отклик без задержки (optimistic UI + вибрация + искры)
+  if (originBtn) {
+    originBtn.classList.toggle("is-done", Boolean(nextStatus));
+    const stEl = originBtn.querySelector(".h-state");
+    if (stEl) stEl.textContent = nextStatus ? "✓ выполнено" : "нажми, чтобы отметить";
+  }
+  buzz(nextStatus ? "medium" : "light");
+  if (nextStatus) {
+    burstSparks(originBtn);
+    try { tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred("success"); } catch (e) { /* ignore */ }
+  }
   try {
     const next = await api("/api/mark", {
       method: "POST",
       body: JSON.stringify({
         habit: habitKey,
-        status: habit.status ? 0 : 1,
+        status: nextStatus,
         chat_id: chat ? chat.chat_id : null,
         day: state.date,
       }),
     });
     render(next);
-    buzz(habit.status ? "light" : "medium");
-    toast(habit.status ? "Отметка снята" : `Засчитано 🔥 ${next.habits[habitKey].streak}`);
+    toast(nextStatus ? `Засчитано 🔥 ${next.habits[habitKey].streak}` : "Отметка снята");
   } catch (error) {
+    render(state);
     toast(error.message);
+  } finally {
+    markingLock = false;
   }
 }
 
@@ -857,7 +1012,61 @@ document.addEventListener("click", (event) => {
   if (dockBtn) { setView(dockBtn.dataset.view); return; }
 
   const habitBtn = event.target.closest("[data-habit]");
-  if (habitBtn) { toggleHabit(habitBtn.dataset.habit); return; }
+  if (habitBtn) { toggleHabit(habitBtn.dataset.habit, habitBtn); return; }
+
+  const titleBtn = event.target.closest("[data-title-key]");
+  if (titleBtn && !titleBtn.disabled) {
+    const key = titleBtn.dataset.titleKey;
+    const nextKey = state && state.user && state.user.title_key === key ? "" : key;
+    const chat = activeChat(state);
+    buzz("light");
+    api("/api/title", {
+      method: "POST",
+      body: JSON.stringify({ title_key: nextKey, chat_id: chat ? chat.chat_id : null }),
+    })
+      .then((next) => {
+        render(next);
+        toast(nextKey ? "Титул обновлён ✨" : "Титул снят");
+      })
+      .catch((err) => toast(err.message));
+    return;
+  }
+
+  const nudgeBtn = event.target.closest("[data-nudge-uid]");
+  if (nudgeBtn && !nudgeBtn.disabled) {
+    const uid = Number(nudgeBtn.dataset.nudgeUid);
+    const chat = activeChat(state);
+    buzz("light");
+    nudgeBtn.disabled = true;
+    api("/api/nudge", {
+      method: "POST",
+      body: JSON.stringify({ target_user_id: uid, chat_id: chat ? chat.chat_id : null }),
+    })
+      .then((next) => {
+        render(next);
+        toast(next.toast || "Пинг отправлен 👋");
+      })
+      .catch((err) => {
+        nudgeBtn.disabled = false;
+        toast(err.message);
+      });
+    return;
+  }
+
+  const duelAct = event.target.closest("[data-duel-act]");
+  if (duelAct) {
+    buzz("light");
+    api("/api/duel", {
+      method: "POST",
+      body: JSON.stringify({ action: duelAct.dataset.duelAct, duel_id: Number(duelAct.dataset.duelId) }),
+    })
+      .then((next) => {
+        render(next);
+        toast(next.toast || "Готово ⚔️");
+      })
+      .catch((err) => toast(err.message));
+    return;
+  }
 
   const modeBtn = event.target.closest("#mode-bar [data-mode]");
   if (modeBtn) {
@@ -1029,6 +1238,30 @@ function clearBcPhoto() {
 el("adm-user-search").addEventListener("input", renderAdminUsers);
 el("adm-refresh-pins").addEventListener("click", () => adminAct({ action: "refresh_pins" }));
 el("adm-ask-all").addEventListener("click", () => adminAct({ action: "ask_all" }));
+if (el("adm-send-recap")) {
+  el("adm-send-recap").addEventListener("click", () => adminAct({ action: "send_recap" }));
+}
+if (el("adm-motiv-catalog")) {
+  el("adm-motiv-catalog").addEventListener("click", () => adminAct({ action: "send_motiv_catalog" }));
+}
+if (el("duel-send")) {
+  el("duel-send").addEventListener("click", () => {
+    const chat = activeChat(state);
+    const opp = el("duel-opponent") && el("duel-opponent").value;
+    const habit = (el("duel-habit") && el("duel-habit").value) || "both";
+    if (!chat || !opp) { toast("Выбери соперника в чате"); return; }
+    buzz("medium");
+    api("/api/duel", {
+      method: "POST",
+      body: JSON.stringify({ action: "create", chat_id: chat.chat_id, opponent_id: Number(opp), habit }),
+    })
+      .then((next) => {
+        render(next);
+        toast(next.toast || "Вызов отправлен ⚔️");
+      })
+      .catch((err) => toast(err.message));
+  });
+}
 if (el("adm-send-motiv")) {
   el("adm-send-motiv").addEventListener("click", () => adminAct({ action: "send_motivation" }));
 }

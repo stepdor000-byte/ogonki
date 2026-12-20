@@ -1,6 +1,7 @@
 import json
 import mimetypes
 import re
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -64,20 +65,29 @@ class Bot:
         self.timeout = timeout
 
     def call(self, method, params=None, timeout=None):
-        request = urllib.request.Request(
-            f"{self.base}/{method}",
-            data=json.dumps(params or {}).encode(),
-            headers={"Content-Type": "application/json"},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
-                payload = json.loads(response.read().decode())
-        except urllib.error.HTTPError as error:
+        data = json.dumps(params or {}).encode()
+        attempts = 1 if method == "getUpdates" else 2
+        for attempt in range(attempts):
+            request = urllib.request.Request(
+                f"{self.base}/{method}",
+                data=data,
+                headers={"Content-Type": "application/json", "Connection": "close"},
+            )
             try:
-                payload = json.loads(error.read().decode())
-            except Exception:
-                payload = {}
-            raise ApiError(method, payload.get("description", f"HTTP {error.code}"), error.code)
+                with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
+                    payload = json.loads(response.read().decode())
+                break
+            except urllib.error.HTTPError as error:
+                try:
+                    payload = json.loads(error.read().decode())
+                except Exception:
+                    payload = {}
+                raise ApiError(method, payload.get("description", f"HTTP {error.code}"), error.code)
+            except OSError:
+                if attempt + 1 < attempts:
+                    time.sleep(0.25)
+                    continue
+                raise
         if not payload.get("ok"):
             raise ApiError(
                 method, payload.get("description", "unknown error"), payload.get("error_code")
@@ -87,11 +97,11 @@ class Bot:
     def get_me(self):
         return self.call("getMe")
 
-    def get_updates(self, offset=None, timeout=20):
+    def get_updates(self, offset=None, timeout=15):
         params = {"timeout": timeout, "allowed_updates": ["message", "callback_query"]}
         if offset is not None:
             params["offset"] = offset
-        return self.call("getUpdates", params, timeout=timeout + 20)
+        return self.call("getUpdates", params, timeout=timeout + 10)
 
     def send_message(self, chat_id, text, keyboard=None, effect_id=None):
         params = {

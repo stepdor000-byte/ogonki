@@ -146,14 +146,30 @@ def habits_summary(active, custom=None):
 
 # ==================== ЛИДЕРБОРД (ОДИН НА ВСЕ ДНИ, 2 РАЗДЕЛА) ====================
 
-def leaderboard_text(profiles, day=None, title="", updated_at="", ask_hour=None, custom=None):
-    """Полноценный общий лидерборд на все дни с раздельными блоками ПП и Маты."""
+def leaderboard_text(
+    profiles, day=None, title="", updated_at="", ask_hour=None, custom=None, team_streak=None
+):
+    """Полноценный общий лидерборд на все дни с раздельными блоками ПП и Маты + огонёк чата и титулы."""
     head = f"{em('spark', custom)} <b>{BRAND}</b>"
     sub_parts = []
     if title:
         sub_parts.append(esc(title))
     sub_parts.append("общий лидерборд")
     lines = [head, f"<i>{' · '.join(sub_parts)}</i>"]
+
+    if team_streak:
+        t_num = team_streak.get("streak", 0)
+        t_done = team_streak.get("today_done", 0)
+        t_need = team_streak.get("needed", 2)
+        if t_num > 0:
+            lines.append(
+                f"{em('fire', custom)} <b>Огонёк чата: {t_num} дн.</b> "
+                f"<i>(сегодня закрылись {t_done}, нужно {t_need}+)</i>"
+            )
+        else:
+            lines.append(
+                f"{em('fire', custom)} <i>Огонёк чата: сегодня {t_done} из {t_need} до старта</i>"
+            )
 
     if not profiles:
         lines += [
@@ -180,12 +196,13 @@ def leaderboard_text(profiles, day=None, title="", updated_at="", ask_hour=None,
                 prefix = em("crown", custom)
             else:
                 prefix = "·"
+            badge = f" · <i>{esc(item['title'])}</i>" if item.get("title") else ""
             if state.get("blocked"):
-                line = f"{prefix} <b>{esc(item['name'])}</b> — 🚫 <i>мат</i>"
+                line = f"{prefix} <b>{esc(item['name'])}</b>{badge} — 🚫 <i>мат</i>"
             elif streak > 0:
-                line = f"{prefix} <b>{esc(item['name'])}</b> — {tiktok_fire(streak, custom)}"
+                line = f"{prefix} <b>{esc(item['name'])}</b>{badge} — {tiktok_fire(streak, custom)}"
             else:
-                line = f"{prefix} <b>{esc(item['name'])}</b>  <i>—</i>"
+                line = f"{prefix} <b>{esc(item['name'])}</b>{badge}  <i>—</i>"
             block.append(line)
         lines += ["", "<blockquote>" + "\n\n".join(block) + "</blockquote>"]
 
@@ -232,6 +249,8 @@ def commands_text(custom=None):
         "<code>/join</code> — <i>вступить в игру и появиться в лидерборде</i>\n"
         "<code>/pin</code> — <i>создать и закрепить единый лидерборд</i>\n"
         "<code>/checkin</code> — <i>показать текущий лидерборд в чате</i>\n"
+        "<code>/duel</code> — <i>вызвать на дуэль 1 на 1 (ответом на сообщение)</i>\n"
+        "<code>/nudge</code> — <i>пнуть подруг, которые ещё не отметились</i>\n"
         "<code>/motivate</code> — <i>прислать мотивацию в чат</i>\n"
         "<code>/leave</code> — <i>выйти из игры в этом чате</i>\n"
         "<code>/asktime 20</code> — <i>время вечернего опроса (или off)</i>\n"
@@ -240,10 +259,11 @@ def commands_text(custom=None):
         "<code>/start</code> — <i>главное меню и кнопка приложения</i>\n"
         "<code>/ask</code> — <i>отметить сегодняшний день прямо сейчас</i>\n"
         "<code>/habits</code> — <i>выбрать привычки (ПП и маты / только одно)</i>\n"
+        "<code>/title</code> — <i>выбрать красивый титул рядом с ником</i>\n"
         "<code>/status</code> — <i>посмотреть свои стрики и рекорды</i>\n"
         "<code>/reset</code> — <i>обнулить свой стрик до 0 (с подтверждением)</i>\n"
         "<code>/stop</code> — <i>приостановить вечерние опросы в личке</i></blockquote>\n\n"
-        "<i>Все настройки и стрики также доступны в приложении.</i>"
+        "<i>Все настройки, теплокарта месяца, дуэли и титулы также доступны в приложении.</i>"
     )
 
 
@@ -338,6 +358,8 @@ def admin_commands_text(custom=None):
         "<i>Нажми на команду, чтобы скопировать. Доступно только администратору.</i>\n\n"
         "<blockquote><b>Команды:</b>\n"
         "<code>/admin</code> — <i>открыть админ-панель (в боте и в приложении)</i>\n"
+        "<code>/motivlist</code> — <i>прислать всю базу мотиваций (40 шт.) тебе в личку</i>\n"
+        "<code>/recap</code> — <i>отправить итоги недели в чат</i>\n"
         "<code>/pin</code> — <i>создать или перезакрепить единый лидерборд в группе</i>\n"
         "<code>/asktime 20</code> — <i>изменить час вечернего опроса для чата</i>\n"
         "<code>/matwatch off</code> — <i>выключить или включить ловлю мата в чате</i>\n"
@@ -719,6 +741,10 @@ def admin_home_keyboard(custom=None, admin_app_url=None):
         ],
         [
             btn("Отправить мотивацию", style="primary", icon="fire", custom=custom, callback_data="adm:motivate"),
+            btn("Итоги недели", icon="chart", custom=custom, callback_data="adm:recap"),
+        ],
+        [
+            btn("Вся база мотиваций", icon="cmd", custom=custom, callback_data="adm:motivlist"),
             btn("Админ-команды", icon="admcmd", custom=custom, callback_data="adm:commands"),
         ],
     ]
@@ -977,8 +1003,204 @@ def admin_motivate_keyboard(chats, custom=None):
                 )
             ]
         )
+    rows.append(
+        [
+            btn(
+                "📋 Вся база мотиваций мне (40 шт.)",
+                style="primary",
+                callback_data="adm:motivlist",
+            )
+        ]
+    )
     rows.append([btn("В меню админа", callback_data="adm:home")])
     return {"inline_keyboard": rows}
+
+
+# ==================== ТИТУЛЫ, ПИНКИ, ИТОГИ НЕДЕЛИ, ДУЭЛИ, КАТАЛОГ ====================
+
+DUEL_HABIT_LABEL = {
+    "both": "ПП + Без мата",
+    "pp": "Правильное питание",
+    "mat": "Без мата",
+}
+
+
+def title_choose_text(profile, custom=None):
+    cur = profile.get("title") or "не выбран"
+    rows = []
+    for item in profile.get("titles") or []:
+        mark = "✅" if item["selected"] else ("🔓" if item["unlocked"] else "🔒")
+        rows.append(f"{mark} <b>{esc(item['badge'])}</b> — <i>{esc(item['desc'])}</i>")
+    return (
+        f"{em('crown', custom)} <b>Титулы · {BRAND}</b>\n"
+        f"<i>Сейчас рядом с ником:</i> <b>{esc(cur)}</b>\n\n"
+        "<blockquote>" + "\n".join(rows) + "</blockquote>\n\n"
+        "↓ <b>Нажми на открытый титул, чтобы надеть</b>"
+    )
+
+
+def title_choose_keyboard(profile, custom=None):
+    rows = []
+    unlocked = [t for t in (profile.get("titles") or []) if t["unlocked"]]
+    for idx in range(0, len(unlocked), 2):
+        pair = unlocked[idx : idx + 2]
+        rows.append(
+            [
+                btn(
+                    t["badge"] + (" ✓" if t["selected"] else ""),
+                    style="success" if t["selected"] else "primary",
+                    callback_data=f"title:set:{t['key']}",
+                )
+                for t in pair
+            ]
+        )
+    if profile.get("title_key"):
+        rows.append([btn("Снять титул", style="danger", callback_data="title:clear")])
+    return {"inline_keyboard": rows}
+
+
+def nudge_dm_text(from_name, target_name, day, custom=None):
+    return (
+        f"👋 <b>Пинг от {esc(from_name)}!</b>\n\n"
+        f"<blockquote><i>{esc(target_name)}, подруги ждут тебя в лидерборде!</i>\n"
+        f"Отметь сегодняшний день (<code>{short_day(day)}</code>), пока огонёк не сгорел 🔥</blockquote>\n\n"
+        "↓ <b>Отметь в один клик</b>"
+    )
+
+
+def nudge_menu_text(pending_members, custom=None):
+    if not pending_members:
+        return (
+            f"{em('check', custom)} <b>Все уже отметились сегодня!</b>\n"
+            "<i>Пинать некого — чат держит режим красиво 🔥</i>"
+        )
+    names = ", ".join(f"<b>{esc(m['name'])}</b>" for m in pending_members)
+    return (
+        f"👋 <b>Пнуть подруг</b>\n"
+        f"<i>Сегодня ещё не отметились:</i> {names}\n\n"
+        "<blockquote>Нажми на кнопку ниже — бот отправит дружелюбный пинг в личку (1 раз в день).</blockquote>"
+    )
+
+
+def nudge_menu_keyboard(pending_members, custom=None):
+    rows = [
+        [btn(f"👋 Пнуть {m['name']}", style="primary", callback_data=f"nudge:{m['user_id']}")]
+        for m in pending_members[:12]
+    ]
+    return {"inline_keyboard": rows} if rows else None
+
+
+def weekly_recap_text(recap, custom=None):
+    lines = [
+        f"{em('crown', custom)} <b>Итоги недели · {BRAND}</b>",
+        f"<i>{esc(recap['chat_title'])} · {esc(recap['period'])}</i>",
+        "",
+    ]
+    block = []
+    if recap.get("mvp"):
+        m = recap["mvp"]
+        badge = f" ({esc(m['title'])})" if m.get("title") else ""
+        block.append(f"👑 <b>MVP недели:</b> {esc(m['name'])}{badge} — <b>{m['score']}</b> из {m['max']} отметок")
+    if recap.get("top_streak"):
+        s = recap["top_streak"]
+        block.append(f"{em('fire', custom)} <b>Самый длинный стрик:</b> {esc(s['name'])} — {tiktok_fire(s['streak'], custom)}")
+    if recap.get("top_mat"):
+        mt = recap["top_mat"]
+        block.append(
+            f"🤬 <b>Главный матершинник:</b> {esc(mt['name'])} "
+            f"(<i>предупреждений: {mt['warns']}, сгораний: {mt['burns']}</i>)"
+        )
+    else:
+        block.append(f"{em('mat', custom)} <b>Чистота речи:</b> ноль матов за неделю — вы легенды! ✨")
+    ts = recap.get("team_streak") or {}
+    block.append(f"📊 <b>Общая дисциплина чата:</b> <b>{recap.get('discipline_pct', 0)}%</b>")
+    if ts.get("streak", 0) > 0:
+        block.append(f"🤝 <b>Огонёк чата:</b> {tiktok_fire(ts['streak'], custom)} подряд")
+    lines.append("<blockquote>" + "\n".join(block) + "</blockquote>")
+    lines += ["", "<i>Новая неделя — новые рекорды! Держим прайм ✨</i>"]
+    return "\n".join(lines)
+
+
+def duel_invite_text(duel, custom=None):
+    hlabel = DUEL_HABIT_LABEL.get(duel["habit"], duel["habit"])
+    return (
+        f"⚔️ <b>Вызов на дуэль · 7 дней!</b>\n\n"
+        f"<blockquote><b>{esc(duel['challenger_name'])}</b> вызывает <b>{esc(duel['opponent_name'])}</b>\n"
+        f"<i>Дисциплина:</i> <b>{esc(hlabel)}</b>\n"
+        f"<i>Период:</i> <code>{short_day(duel['start_day'])}</code> – <code>{short_day(duel['end_day'])}</code>\n"
+        f"<i>Победитель получает титул</i> <b>⚔️ Дуэлянт</b>!</blockquote>\n\n"
+        f"↓ <b>{esc(duel['opponent_name'])}, принимаешь вызов?</b>"
+    )
+
+
+def duel_invite_keyboard(duel_id, custom=None):
+    return {
+        "inline_keyboard": [
+            [
+                btn("Принять вызов", style="success", icon="check", custom=custom, callback_data=f"duel:accept:{duel_id}"),
+                btn("Отказаться", style="danger", icon="cross", custom=custom, callback_data=f"duel:decline:{duel_id}"),
+            ]
+        ]
+    }
+
+
+def duel_active_text(duel, custom=None):
+    hlabel = DUEL_HABIT_LABEL.get(duel["habit"], duel["habit"])
+    return (
+        f"⚔️ <b>Дуэль принята!</b>\n\n"
+        f"<blockquote><b>{esc(duel['challenger_name'])}</b> vs <b>{esc(duel['opponent_name'])}</b>\n"
+        f"<i>Дисциплина:</i> <b>{esc(hlabel)}</b>\n"
+        f"<i>Счёт:</i> <b>{duel['challenger_score']} : {duel['opponent_score']}</b> (до {duel['max_score']})\n"
+        f"<i>Осталось дней:</i> <b>{duel['days_left']}</b></blockquote>\n\n"
+        "<i>Следить за счётом можно в приложении во вкладке «Чаты».</i>"
+    )
+
+
+def duel_finished_text(duel, custom=None):
+    hlabel = DUEL_HABIT_LABEL.get(duel["habit"], duel["habit"])
+    if duel["winner_id"] == duel["challenger_id"]:
+        verdict = f"🏆 Победила <b>{esc(duel['challenger_name'])}</b>!"
+    elif duel["winner_id"] == duel["opponent_id"]:
+        verdict = f"🏆 Победила <b>{esc(duel['opponent_name'])}</b>!"
+    else:
+        verdict = "🤝 <b>Ничья!</b> Обе держались достойно!"
+    return (
+        f"⚔️ <b>Итог дуэли · {esc(hlabel)}</b>\n\n"
+        f"<blockquote><b>{esc(duel['challenger_name'])}</b> ({duel['challenger_score']})  vs  "
+        f"<b>{esc(duel['opponent_name'])}</b> ({duel['opponent_score']})\n\n"
+        f"{verdict}</blockquote>"
+    )
+
+
+def motivation_catalog_chunks(items, custom=None):
+    """Разбивает всю базу мотиваций на читаемые сообщения по редкостям для отправки в Telegram."""
+    order = (
+        ("legendary", "🟡 ЛЕГЕНДАРНЫЕ (10% · фото + 🎰 + 🏆)"),
+        ("epic", "🟣 ЭПИЧЕСКИЕ (15% · фото + 🤩)"),
+        ("rare", "🔵 РЕДКИЕ (25% · реакция ⚡)"),
+        ("common", "⚪ ОБЫЧНЫЕ (50% · текст)"),
+    )
+    chunks = []
+    idx = 1
+    for rarity_key, header in order:
+        group = [it for it in items if it.get("rarity") == rarity_key]
+        if not group:
+            continue
+        lines = [f"<b>{header} — {len(group)} шт.</b>", ""]
+        for it in group:
+            pic = " 🖼" if it.get("image_path") else ""
+            entry = (
+                f"<b>{idx}. {it['emoji']} {esc(it['title'])}</b> <code>{esc(it['tag'])}</code>{pic}\n"
+                f"<blockquote>{it['body']}</blockquote>"
+            )
+            # Не превышаем лимит Telegram (4096 символов)
+            if sum(len(x) + 1 for x in lines) + len(entry) > 3600:
+                chunks.append("\n".join(lines))
+                lines = [f"<b>{header} (продолжение)</b>", ""]
+            lines.append(entry)
+            idx += 1
+        chunks.append("\n".join(lines))
+    return chunks
 
 
 def admin_chats_text(chats, store, custom=None):
