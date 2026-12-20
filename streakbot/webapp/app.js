@@ -3,8 +3,8 @@ if (tg) {
   try {
     tg.ready();
     tg.expand();
-    tg.setHeaderColor && tg.setHeaderColor("#06070b");
-    tg.setBackgroundColor && tg.setBackgroundColor("#06070b");
+    tg.setHeaderColor && tg.setHeaderColor("#050507");
+    tg.setBackgroundColor && tg.setBackgroundColor("#050507");
   } catch (error) {
     /* старые клиенты */
   }
