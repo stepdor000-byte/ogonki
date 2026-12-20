@@ -3,8 +3,8 @@ if (tg) {
   try {
     tg.ready();
     tg.expand();
-    tg.setHeaderColor && tg.setHeaderColor("#050507");
-    tg.setBackgroundColor && tg.setBackgroundColor("#050507");
+    tg.setHeaderColor && tg.setHeaderColor("#06070b");
+    tg.setBackgroundColor && tg.setBackgroundColor("#06070b");
   } catch (error) {
     /* старые клиенты */
   }
@@ -1243,6 +1243,9 @@ if (el("adm-send-recap")) {
 }
 if (el("adm-motiv-catalog")) {
   el("adm-motiv-catalog").addEventListener("click", () => adminAct({ action: "send_motiv_catalog" }));
+}
+if (el("adm-update-post")) {
+  el("adm-update-post").addEventListener("click", () => adminAct({ action: "send_update_post" }));
 }
 if (el("duel-send")) {
   el("duel-send").addEventListener("click", () => {

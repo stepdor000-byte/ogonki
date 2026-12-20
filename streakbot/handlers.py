@@ -309,6 +309,7 @@ class BotApp:
         "/motivate": "motivate",
         "/мотивация": "motivate",
         "/motivlist": "motivlist",
+        "/updatepost": "updatepost",
         "/title": "title",
         "/титул": "title",
         "/nudge": "nudge",
@@ -774,6 +775,39 @@ class BotApp:
         for chunk in chunks:
             self.bot.send_message(chat_id, chunk)
         return len(items)
+
+    def send_update_preview(self, admin_chat_id):
+        ce = self.custom_emojis()
+        self.bot.send_message(
+            admin_chat_id,
+            render.update_announcement_text(custom=ce),
+            keyboard=render.update_preview_keyboard(custom=ce),
+            effect_id=EFFECT_PARTY,
+        )
+
+    def publish_update_post(self):
+        ce = self.custom_emojis()
+        text = render.update_announcement_text(custom=ce)
+        groups = [c for c in self.store.chats() if c["is_group"]]
+        sent = 0
+        for g in groups:
+            btn = self.app_button(g["chat_id"], is_private=False, text="Открыть Liquid Glass мини-апп", custom=ce)
+            kb = {"inline_keyboard": [[btn]]} if btn else None
+            try:
+                self.bot.send_message(g["chat_id"], text, keyboard=kb)
+                sent += 1
+            except ApiError as error:
+                print(f"пост обновления {g['chat_id']}: {error.description}")
+        return sent
+
+    def cmd_updatepost(self, chat, sender, arg, is_private):
+        if not self.is_admin(sender):
+            self.bot.send_message(chat["chat_id"], "Доступ только для администратора.")
+            return
+        target = sender.get("id") if not is_private else chat["chat_id"]
+        self.send_update_preview(target)
+        if not is_private:
+            self.bot.send_message(chat["chat_id"], "Скинул превью поста об обновлении тебе в личку 📩")
 
     def cmd_motivlist(self, chat, sender, arg, is_private):
         if not self.is_admin(sender):
@@ -1679,6 +1713,16 @@ class BotApp:
         if action == "motivlist":
             self.bot.answer_callback_query(callback_id, "Отправляю все 40 карточек 📋")
             self.send_motivation_catalog(admin_id)
+            return
+
+        if action == "updatepost":
+            self.bot.answer_callback_query(callback_id, "Скинул пост тебе в ЛС на проверку 📩")
+            self.send_update_preview(admin_id)
+            return
+
+        if action == "pubupdate":
+            sent = self.publish_update_post()
+            self.bot.answer_callback_query(callback_id, f"Пост отправлен в {sent} чатов 🚀", show_alert=True)
             return
 
         if action == "recap":

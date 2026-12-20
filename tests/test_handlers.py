@@ -942,6 +942,13 @@ def test_team_streak_titles_nudge_duels_recap_heatmap_and_mat_counter():
     mini.duel_action(8, {"action": "accept", "duel_id": duels[0]["id"]})
     assert store.duel(duels[0]["id"])["status"] == "active"
 
+    # Превью поста об обновлении отправляется админу в ЛС, а по подтверждению — в группы
+    app.handle(private(100, "/updatepost", "Админ"))
+    assert "Liquid Glass" in bot.sent[-1]["text"]
+    assert bot.sent[-1]["chat_id"] == 100
+    app.handle(press(100, "adm:pubupdate", {"id": 100, "type": "private"}, start=50))
+    assert any(m["chat_id"] == CHAT["id"] and "Liquid Glass" in m["text"] for m in bot.sent)
+
     # Теплокарта за месяц в MiniApp state (закроем обе привычки — идеальный день -> pct > 0)
     store.mark(7, "mat", DAY, 1, "dm", CHAT["id"])
     st = mini.state(7, CHAT["id"])

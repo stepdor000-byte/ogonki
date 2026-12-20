@@ -661,6 +661,12 @@ class MiniApp:
             count = self.bot_app.send_motivation_catalog(int(admin_user_id))
             msg = f"Отправил всю базу мотиваций ({count} шт.) тебе в личку 📩"
 
+        elif action == "send_update_post":
+            if not self.bot_app or not admin_user_id:
+                raise ValueError("bot is not connected")
+            self.bot_app.send_update_preview(int(admin_user_id))
+            msg = "Скинул пост об обновлении тебе в личку на проверку 📩"
+
         elif action == "send_recap":
             if not self.bot_app:
                 raise ValueError("bot is not connected")
