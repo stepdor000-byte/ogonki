@@ -1,5 +1,7 @@
 import sqlite3
+import tempfile
 from datetime import date, timedelta
+from pathlib import Path
 
 from .mat import DEFAULT_MAT_WORDS
 
@@ -814,3 +816,60 @@ class Storage:
             (row["day"], row["habit"]): {"status": row["status"], "source": row["source"]}
             for row in rows
         }
+
+    # ---------- бэкап и перенос базы ----------
+    def stats_summary(self):
+        members = self.conn.execute("SELECT COUNT(*) FROM members").fetchone()[0]
+        chats = self.conn.execute("SELECT COUNT(*) FROM chats WHERE is_group=1").fetchone()[0]
+        entries = self.conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+        emojis = len(self.custom_emojis())
+        return {
+            "members": members,
+            "chats": chats,
+            "entries": entries,
+            "emojis": emojis,
+        }
+
+    def backup_to_bytes(self):
+        """Создаёт чистый консистентный снимок базы SQLite в виде bytes (с учётом WAL)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dst_path = Path(tmpdir) / "streaks.db"
+            dst = sqlite3.connect(str(dst_path))
+            try:
+                self.conn.backup(dst)
+                dst.commit()
+            finally:
+                dst.close()
+            return dst_path.read_bytes()
+
+    def restore_from_bytes(self, data):
+        """Проверяет и восстанавливает базу SQLite на месте через native sqlite3.backup."""
+        if not isinstance(data, (bytes, bytearray)) or len(data) < 100:
+            raise ValueError("Файл пустой или слишком маленький для SQLite-базы.")
+        if not bytes(data[:16]).startswith(b"SQLite format 3"):
+            raise ValueError("Это не файл базы данных SQLite (.db).")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src_path = Path(tmpdir) / "upload.db"
+            src_path.write_bytes(bytes(data))
+            src = sqlite3.connect(str(src_path))
+            try:
+                check = src.execute("PRAGMA quick_check").fetchone()
+                if not check or str(check[0]).lower() != "ok":
+                    raise ValueError("Файл базы повреждён (PRAGMA quick_check не пройден).")
+                tables = {
+                    row[0]
+                    for row in src.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                }
+                required = {"members", "chats", "entries"}
+                if not required.issubset(tables):
+                    raise ValueError(
+                        "В файле нет нужных таблиц Огоньков (members, chats, entries)."
+                    )
+                src.backup(self.conn)
+            finally:
+                src.close()
+        self._mat_cache = None
+        self.conn.executescript(SCHEMA)
+        self._migrate()
+        self.conn.commit()
+        return self.stats_summary()

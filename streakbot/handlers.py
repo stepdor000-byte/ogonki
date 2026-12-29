@@ -38,6 +38,8 @@ COMMAND_REACTIONS = {
     "/обнулить": "😢",
     "/motivate": "🔥",
     "/мотивация": "🔥",
+    "/dbbackup": "💾",
+    "/dbrestore": "📥",
     "/leave": "😢",
     "/выйти": "😢",
     "/stop": "😴",
@@ -222,6 +224,9 @@ class BotApp:
         sender = message.get("from") or {}
         user_id = sender.get("id")
         text = (message.get("text") or "").strip()
+        caption_cmd = (message.get("caption") or "").strip()
+        if not text and caption_cmd.startswith("/"):
+            text = caption_cmd
         is_private = kind == "private"
 
         if is_private:
@@ -318,6 +323,8 @@ class BotApp:
         "/дуэль": "duel",
         "/recap": "recap",
         "/итоги": "recap",
+        "/dbbackup": "dbbackup",
+        "/dbrestore": "dbrestore",
     }
 
     def dispatch(self, chat, sender, command, arg, is_private, message_id=None):
@@ -817,6 +824,71 @@ class BotApp:
         self.send_motivation_catalog(target)
         if not is_private:
             self.bot.send_message(chat["chat_id"], "Отправил всю базу мотиваций (40 шт.) тебе в личку 📩")
+
+    def send_db_backup(self, admin_chat_id):
+        ce = self.custom_emojis()
+        raw = self.store.backup_to_bytes()
+        stats = self.store.stats_summary()
+        day = self.service.day_for()
+        fname = f"streaks-{day}.db"
+        caption = (
+            f"💾 <b>Резервная копия базы Огоньков</b> (<code>{day}</code>)\n\n"
+            f"<blockquote>👥 Участников: <b>{stats['members']}</b>\n"
+            f"💬 Групп: <b>{stats['chats']}</b>\n"
+            f"🔥 Отметок в истории: <b>{stats['entries']}</b>\n"
+            f"✨ Премиум-эмодзи: <b>{stats['emojis']}</b></blockquote>\n\n"
+            "<i>Чтобы перенести на другой сервер — отправь этот файл новому боту в ЛС с подписью</i> "
+            "<code>/dbrestore</code> <i>(или ответь на него командой</i> <code>/dbrestore</code><i>).</i>"
+        )
+        self.bot.send_document(admin_chat_id, raw, filename=fname, caption=caption)
+        return stats
+
+    def cmd_dbbackup(self, chat, sender, arg, is_private):
+        if not self.is_admin(sender):
+            self.bot.send_message(chat["chat_id"], "Доступ только для администратора.")
+            return
+        target = sender.get("id") if not is_private else chat["chat_id"]
+        self.send_db_backup(target)
+        if not is_private:
+            self.bot.send_message(chat["chat_id"], "Скинул файл базы <code>streaks.db</code> тебе в личку 💾")
+
+    def cmd_dbrestore(self, chat, sender, arg, is_private):
+        if not self.is_admin(sender):
+            self.bot.send_message(chat["chat_id"], "Доступ только для администратора.")
+            return
+        if not is_private:
+            self.bot.send_message(chat["chat_id"], "Восстановление базы работает только в личке с ботом.")
+            return
+        msg = self._last_message or {}
+        doc = msg.get("document")
+        if not doc and isinstance(msg.get("reply_to_message"), dict):
+            doc = msg["reply_to_message"].get("document")
+        if not doc or not doc.get("file_id"):
+            self.bot.send_message(
+                chat["chat_id"],
+                "📥 <b>Как восстановить базу:</b>\n"
+                "Отправь мне файл <code>streaks.db</code> с подписью <code>/dbrestore</code> "
+                "<i>или ответь командой</i> <code>/dbrestore</code> <i>на сообщение с файлом базы.</i>",
+            )
+            return
+        try:
+            raw = self.bot.download_file(doc["file_id"])
+            stats = self.store.restore_from_bytes(raw)
+        except (ApiError, ValueError, OSError) as error:
+            self.bot.send_message(chat["chat_id"], f"❌ Не удалось восстановить базу: <code>{esc(str(error))}</code>")
+            return
+        self._spawn(self.refresh_all_pins)
+        ce = self.custom_emojis()
+        self.bot.send_message(
+            chat["chat_id"],
+            f"{render.em('check', ce)} <b>База данных полностью восстановлена!</b>\n\n"
+            f"<blockquote>👥 Участников: <b>{stats['members']}</b>\n"
+            f"💬 Групп: <b>{stats['chats']}</b>\n"
+            f"🔥 Отметок в истории: <b>{stats['entries']}</b>\n"
+            f"✨ Премиум-эмодзи: <b>{stats['emojis']}</b></blockquote>\n\n"
+            "<i>Все огоньки, титулы, чаты и премиум-эмодзи на месте. Закреплённые лидерборды обновляются.</i>",
+            effect_id=EFFECT_PARTY,
+        )
 
     def cmd_title(self, chat, sender, arg, is_private):
         user_id = sender.get("id")
@@ -1718,6 +1790,11 @@ class BotApp:
         if action == "updatepost":
             self.bot.answer_callback_query(callback_id, "Скинул пост тебе в ЛС на проверку 📩")
             self.send_update_preview(admin_id)
+            return
+
+        if action == "dbbackup":
+            self.bot.answer_callback_query(callback_id, "Готовлю файл базы streaks.db 💾")
+            self.send_db_backup(admin_id)
             return
 
         if action == "pubupdate":

@@ -28,6 +28,11 @@ def main():
     tail = f" · приложение {app.webapp_url}" if app.webapp_url else ""
     print(f"@{me.get('username')} запущен · {service.default_tz}{tail}", flush=True)
 
+    if os.environ.get("POLLING_PAUSED", "").strip() in ("1", "true", "yes"):
+        print("Опрос Telegram на паузе (POLLING_PAUSED=1).", flush=True)
+        while True:
+            time.sleep(60)
+
     backoff = 0.5
     while True:
         try:

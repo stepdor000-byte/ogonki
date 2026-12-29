@@ -265,6 +265,35 @@ class Bot:
         with urllib.request.urlopen(f"{self.file_base}/{path}", timeout=self.timeout) as response:
             return response.read()
 
+    def send_document(self, chat_id, data, filename="streaks.db", caption="", keyboard=None):
+        """Отправляет файл (bytes или Path) документом."""
+        if isinstance(data, Path):
+            filename = data.name
+            data = data.read_bytes()
+        fields = {"chat_id": chat_id, "parse_mode": "HTML"}
+        if caption:
+            fields["caption"] = caption
+        if keyboard:
+            fields["reply_markup"] = keyboard
+        try:
+            return self._call_multipart("sendDocument", fields, "document", filename, bytes(data))
+        except ApiError as error:
+            if not _is_optional_feature_error(error):
+                raise
+            fields["caption"] = strip_custom_markup(caption)
+            if keyboard:
+                fields["reply_markup"] = strip_button_icons(keyboard)
+            return self._call_multipart("sendDocument", fields, "document", filename, bytes(data))
+
+    def download_file(self, file_id):
+        """Скачивает файл из Telegram по file_id и возвращает bytes."""
+        info = self.call("getFile", {"file_id": file_id})
+        path = info.get("file_path")
+        if not path:
+            raise ApiError("getFile", "file_path отсутствует")
+        with urllib.request.urlopen(f"{self.file_base}/{path}", timeout=max(self.timeout, 45)) as response:
+            return response.read()
+
     def pin_chat_message(self, chat_id, message_id, notify=False):
         return self.call(
             "pinChatMessage",

@@ -360,6 +360,8 @@ def admin_commands_text(custom=None):
         "<code>/admin</code> — <i>открыть админ-панель (в боте и в приложении)</i>\n"
         "<code>/updatepost</code> — <i>прислать пост об обновлении в ЛС на проверку</i>\n"
         "<code>/motivlist</code> — <i>прислать всю базу мотиваций (40 шт.) тебе в личку</i>\n"
+        "<code>/dbbackup</code> — <i>скачать резервную копию базы streaks.db в ЛС</i>\n"
+        "<code>/dbrestore</code> — <i>восстановить базу (отправь файл .db с подписью /dbrestore)</i>\n"
         "<code>/recap</code> — <i>отправить итоги недели в чат</i>\n"
         "<code>/pin</code> — <i>создать или перезакрепить единый лидерборд в группе</i>\n"
         "<code>/asktime 20</code> — <i>изменить час вечернего опроса для чата</i>\n"
@@ -749,6 +751,7 @@ def admin_home_keyboard(custom=None, admin_app_url=None):
             btn("Пост об обновлении (ЛС)", icon="spark", custom=custom, callback_data="adm:updatepost"),
         ],
         [
+            btn("💾 Бэкап базы (ЛС)", icon="gear", custom=custom, callback_data="adm:dbbackup"),
             btn("Админ-команды", icon="admcmd", custom=custom, callback_data="adm:commands"),
         ],
     ]
